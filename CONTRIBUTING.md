@@ -92,16 +92,16 @@ script sends it to get a higher rate limit from the API. The script validates
 the manifest that it writes. If the release has no Windows archive or no digest
 for an archive, the script stops with an error.
 
-To check the manifest on your branch against the latest release, run this
-command:
+To check the manifest on your branch against the releases, run this command:
 
 ```console
 python3 scripts/update_manifest.py --check-freshness
 ```
 
-This command writes nothing. It fails when the manifest version is not the
-latest release version and that release is more than 24 hours old. Use
-`--max-lag-hours` to change the 24-hour limit.
+This command writes nothing. It fails when a release that is newer than the
+manifest version is more than 24 hours old. The check uses the oldest of these
+releases, so a newer release does not hide an old one. Use `--max-lag-hours`
+to change the 24-hour limit.
 
 ## Pull requests
 
