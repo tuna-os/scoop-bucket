@@ -1,9 +1,14 @@
+import contextlib
+import io
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
+from scripts import update_manifest
 from scripts.update_manifest import (
     PublicationError,
     build_manifest,
@@ -113,6 +118,127 @@ class FreshnessTests(unittest.TestCase):
         older = release(tag_name="v1.2.2", published_at="2026-11-15T12:00:00Z")
         newest = release(published_at="2026-11-18T10:00:00Z")
         self.assertIsNone(self.check("1.2.2", timedelta(hours=0), [newest, older]))
+
+
+class FetchTests(unittest.TestCase):
+    def fetch(self, url, token):
+        env = {"GITHUB_TOKEN": token} if token else {}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch(
+            "urllib.request.urlopen"
+        ) as urlopen:
+            urlopen.return_value.__enter__.return_value.read.return_value = b"body"
+            body = update_manifest._fetch(url, "text/plain")
+        return body, urlopen.call_args.args[0]
+
+    def test_token_authenticates_api_calls(self):
+        body, request = self.fetch("https://api.github.com/repos/x/y", "secret")
+        self.assertEqual(body, b"body")
+        self.assertEqual(request.get_header("Authorization"), "Bearer secret")
+        self.assertEqual(request.get_header("Accept"), "text/plain")
+
+    def test_token_is_not_sent_to_release_asset_hosts(self):
+        _, request = self.fetch("https://github.com/tuna-os/bluefin-cli/x.txt", "secret")
+        self.assertIsNone(request.get_header("Authorization"))
+
+    def test_no_token_means_no_authorization_header(self):
+        _, request = self.fetch("https://api.github.com/repos/x/y", None)
+        self.assertIsNone(request.get_header("Authorization"))
+
+    def test_latest_release_and_stable_list_use_the_producer_api(self):
+        with mock.patch.object(update_manifest, "_fetch", return_value=b"{}") as fetch:
+            update_manifest.fetch_latest_release()
+        self.assertEqual(
+            fetch.call_args.args[0],
+            "https://api.github.com/repos/tuna-os/bluefin-cli/releases/latest",
+        )
+
+    def test_stable_releases_drop_drafts_and_prereleases(self):
+        listing = [
+            release(tag_name="v1.2.5", draft=True),
+            release(tag_name="v1.2.4", prerelease=True),
+            release(),
+        ]
+        with mock.patch.object(
+            update_manifest, "_fetch", return_value=json.dumps(listing).encode()
+        ):
+            stable = update_manifest.fetch_stable_releases()
+        self.assertEqual([r["tag_name"] for r in stable], ["v1.2.3"])
+
+
+class MainTests(unittest.TestCase):
+    def run_main(self, *argv, latest=None, stable=None, checksums=CHECKSUMS):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(
+            update_manifest, "fetch_latest_release", return_value=latest or release()
+        ), mock.patch.object(
+            update_manifest, "fetch_stable_releases", return_value=stable or [release()]
+        ), mock.patch.object(
+            update_manifest, "_fetch", return_value=checksums.encode()
+        ), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = update_manifest.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_writes_a_valid_manifest_creating_the_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bucket" / "bluefin-cli.json"
+            code, out, _ = self.run_main("--output", str(path))
+            self.assertEqual(code, 0)
+            self.assertIn("for bluefin-cli 1.2.3", out)
+            self.assertEqual(json.loads(path.read_text())["version"], "1.2.3")
+            self.assertTrue(path.read_text().endswith("}\n"))
+            self.assertEqual(validate_manifest(path), [])
+
+    def test_release_missing_a_digest_exits_1_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bluefin-cli.json"
+            code, _, err = self.run_main("--output", str(path), checksums="")
+            self.assertEqual(code, 1)
+            self.assertIn(AMD64, err)
+            self.assertFalse(path.exists())
+
+    def test_invalid_generated_manifest_exits_1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bluefin-cli.json"
+            with mock.patch.object(
+                update_manifest, "validate_manifest", return_value=["bad manifest"]
+            ):
+                code, _, err = self.run_main("--output", str(path))
+            self.assertEqual(code, 1)
+            self.assertIn("bad manifest", err)
+
+    def test_freshness_check_writes_nothing_and_reports_current(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bluefin-cli.json"
+            path.write_text(json.dumps({"version": "1.2.3"}), encoding="utf-8")
+            code, out, _ = self.run_main("--output", str(path), "--check-freshness")
+            self.assertEqual(code, 0)
+            self.assertIn("is current with", out)
+            self.assertEqual(json.loads(path.read_text()), {"version": "1.2.3"})
+
+    def test_freshness_check_fails_when_lag_exceeds_the_window(self):
+        old = release(published_at="2020-01-01T00:00:00Z")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bluefin-cli.json"
+            path.write_text(json.dumps({"version": "1.2.2"}), encoding="utf-8")
+            code, _, err = self.run_main(
+                "--output", str(path), "--check-freshness", stable=[old]
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("Error:", err)
+        self.assertIn("unpublished", err)
+
+    def test_freshness_check_tolerates_lag_inside_a_widened_window(self):
+        old = release(published_at="2020-01-01T00:00:00Z")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bluefin-cli.json"
+            path.write_text(json.dumps({"version": "1.2.2"}), encoding="utf-8")
+            code, out, _ = self.run_main(
+                "--output", str(path), "--check-freshness",
+                "--max-lag-hours", "100000", stable=[old],
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("behind", out)
+        self.assertIn("100000h window", out)
 
 
 if __name__ == "__main__":
