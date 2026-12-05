@@ -49,7 +49,11 @@ is visible" signal.
 `.github/workflows/publish-manifests.yml` (#116) runs both modes every six
 hours and on manual dispatch. It regenerates the manifest, validates it with
 `--forbid-empty`, and opens a `publish/bluefin-cli-<version>` PR when
-`bucket/` changed. The run fails when the manifest on `main` lags a release
+`bucket/` changed. A PR opened with `GITHUB_TOKEN` starts no workflows, so
+the run dispatches `ci.yml` and `actions-security.yml` on that branch. Those
+dispatched runs carry the PR's results; its `pull_request` runs stay
+`action_required`. The run also closes older `publish/bluefin-cli-*` PRs as
+superseded. The run fails when the manifest on `main` lags a release
 by more than 24 hours, so merge that PR. The next run overwrites a hand
 edit to `bucket/bluefin-cli.json`, so fix the generator or the upstream
 release instead.
