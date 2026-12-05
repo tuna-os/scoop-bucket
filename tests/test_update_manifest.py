@@ -12,8 +12,10 @@ from scripts import update_manifest
 from scripts.update_manifest import (
     PublicationError,
     build_manifest,
+    drift_error,
     freshness_error,
     parse_checksums,
+    render,
 )
 from scripts.validate_manifests import validate_manifest
 
@@ -120,6 +122,44 @@ class FreshnessTests(unittest.TestCase):
         self.assertIsNone(self.check("1.2.2", timedelta(hours=0), [newest, older]))
 
 
+class DriftTests(unittest.TestCase):
+    def check(self, text):
+        expected = build_manifest(release(), parse_checksums(CHECKSUMS))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bluefin-cli.json"
+            path.write_text(text, encoding="utf-8")
+            return drift_error(path, expected)
+
+    def generated(self):
+        return build_manifest(release(), parse_checksums(CHECKSUMS))
+
+    def test_generated_file_has_no_drift(self):
+        self.assertIsNone(self.check(render(self.generated())))
+
+    def test_changed_hash_at_the_same_version_is_drift(self):
+        manifest = self.generated()
+        manifest["architecture"]["arm64"]["hash"] = "e" * 64
+        error = self.check(render(manifest))
+        self.assertIn("architecture", error)
+        self.assertNotIn("version", error.split("differs in:")[1])
+
+    def test_added_field_is_drift(self):
+        manifest = self.generated() | {"post_install": ["calc.exe"]}
+        self.assertIn("post_install", self.check(render(manifest)))
+
+    def test_second_copy_of_a_key_is_drift(self):
+        # json.loads keeps the last copy of a repeated key, so the parsed
+        # manifest equals the generated one; only the text shows the change.
+        text = render(self.generated()).replace(
+            '"bin": "bluefin-cli.exe",', '"bin": "other.exe",\n    "bin": "bluefin-cli.exe",'
+        )
+        self.assertEqual(json.loads(text), self.generated())
+        self.assertIn("text only", self.check(text))
+
+    def test_text_that_is_not_json_is_drift(self):
+        self.assertIsNotNone(self.check("not json"))
+
+
 class FetchTests(unittest.TestCase):
     def fetch(self, url, token):
         env = {"GITHUB_TOKEN": token} if token else {}
@@ -207,13 +247,32 @@ class MainTests(unittest.TestCase):
             self.assertIn("bad manifest", err)
 
     def test_freshness_check_writes_nothing_and_reports_current(self):
+        published = render(build_manifest(release(), parse_checksums(CHECKSUMS)))
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "bluefin-cli.json"
-            path.write_text(json.dumps({"version": "1.2.3"}), encoding="utf-8")
+            path.write_text(published, encoding="utf-8")
             code, out, _ = self.run_main("--output", str(path), "--check-freshness")
             self.assertEqual(code, 0)
             self.assertIn("is current with", out)
-            self.assertEqual(json.loads(path.read_text()), {"version": "1.2.3"})
+            self.assertEqual(path.read_text(encoding="utf-8"), published)
+
+    def test_freshness_check_fails_when_the_current_version_has_another_download(self):
+        # Same version as the newest release, so the version comparison is
+        # satisfied, and a URL and digest the validator accepts.
+        tampered = build_manifest(release(), parse_checksums(CHECKSUMS))
+        tampered["architecture"]["64bit"] = {
+            "url": f"https://example.invalid/{AMD64}",
+            "hash": "e" * 64,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bluefin-cli.json"
+            path.write_text(render(tampered), encoding="utf-8")
+            self.assertEqual(validate_manifest(path), [])
+            code, out, err = self.run_main("--output", str(path), "--check-freshness")
+            self.assertEqual(code, 1)
+            self.assertNotIn("is current with", out)
+            self.assertIn("architecture", err)
+            self.assertEqual(path.read_text(encoding="utf-8"), render(tampered))
 
     def test_freshness_check_fails_when_lag_exceeds_the_window(self):
         old = release(published_at="2020-01-01T00:00:00Z")

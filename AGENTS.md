@@ -44,7 +44,12 @@ unpinned download.
 `python3 scripts/update_manifest.py --check-freshness` writes nothing and
 exits 1 when the committed manifest is behind a release older than 24 hours
 (`--max-lag-hours` changes the window). That is the ROADMAP's "release drift
-is visible" signal.
+is visible" signal. It also exits 1, with no grace window, when the committed
+manifest is at the newest stable release but is not byte for byte the file the
+generator writes for that release. The version comparison cannot see a URL or
+hash changed under an unchanged version, and the validator accepts any
+`https://` URL with a well-formed digest, so this comparison is the only check
+that the manifest on `main` still installs the producer's release.
 
 `.github/workflows/publish-manifests.yml` (#116) runs both modes every six
 hours and on manual dispatch. It regenerates the manifest, validates it with
@@ -54,9 +59,15 @@ the run dispatches `ci.yml` and `actions-security.yml` on that branch. Those
 dispatched runs carry the PR's results; its `pull_request` runs stay
 `action_required`. The run also closes older `publish/bluefin-cli-*` PRs as
 superseded. The run fails when the manifest on `main` lags a release
-by more than 24 hours, so merge that PR. The next run overwrites a hand
-edit to `bucket/bluefin-cli.json`, so fix the generator or the upstream
-release instead.
+by more than 24 hours, so merge that PR. The run also fails when the manifest
+on `main` is at the latest release and differs from the generated file. It
+opens a PR that restores a hand edit to `bucket/bluefin-cli.json` only while
+no `publish/bluefin-cli-<version>` branch exists for that version. Merged
+branches are not deleted here (`delete_branch_on_merge` is off), so for a
+published version the failed run is the signal: revert the edit on `main`, or
+delete the stale branch so that the next run opens the PR. A change to the
+generator's output for the current version needs the same step. Fix the
+generator or the upstream release instead of editing the manifest.
 
 `bluefin-cli`'s `.goreleaser.yaml` still declares a `scoops:` publisher that
 skips itself while its producer-local `SCOOP_BUCKET_TOKEN` is absent. It is a
