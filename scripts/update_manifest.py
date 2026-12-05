@@ -6,7 +6,9 @@ latest stable GitHub release through the public API, takes the Windows archive
 hashes from the release's checksums.txt, and writes the manifest. With
 --check-freshness it writes nothing and fails when the committed manifest lags
 a release that is older than the allowed window, so a skipped publication
-cannot stay silently green.
+cannot stay silently green. It also fails when the committed manifest is at the
+newest release but is not the file this script writes for it, so a manifest
+changed after publication cannot stay silently green either.
 
 Standard library only, like the validator.
 """
@@ -153,6 +155,39 @@ def freshness_error(
     )
 
 
+def render(manifest: dict) -> str:
+    """The exact text written to bucket/ for a manifest."""
+    return json.dumps(manifest, indent=4, ensure_ascii=False) + "\n"
+
+
+def drift_error(manifest_path: Path, expected: dict) -> str | None:
+    """Return why the committed manifest is not the generated one, or None.
+
+    The version comparison in freshness_error cannot see a download URL or
+    hash that was changed without a version change. The validator accepts any
+    https URL with a well-formed digest, so this comparison is the only check
+    that the committed manifest still installs the producer's release.
+    """
+    text = manifest_path.read_text(encoding="utf-8")
+    if text == render(expected):
+        return None
+    try:
+        committed = json.loads(text)
+    except json.JSONDecodeError:
+        committed = None
+    if not isinstance(committed, dict):
+        committed = {}
+    fields = sorted(
+        key for key in committed.keys() | expected.keys()
+        if committed.get(key) != expected.get(key)
+    )
+    return (
+        f"{manifest_path.name} is at {expected['version']} but is not the manifest "
+        f"generated from {PRODUCER} {expected['version']} "
+        f"(differs in: {', '.join(fields) or 'the text only; the parsed fields are equal'})"
+    )
+
+
 def _fetch(url: str, accept: str) -> bytes:
     request = urllib.request.Request(url, headers={"Accept": accept})
     token = os.environ.get("GITHUB_TOKEN")
@@ -185,7 +220,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check-freshness",
         action="store_true",
-        help="write nothing; fail if the manifest lags the latest release too long",
+        help=(
+            "write nothing; fail if the manifest lags the latest release too long, "
+            "or is at the latest release and is not the generated file"
+        ),
     )
     parser.add_argument(
         "--max-lag-hours",
@@ -208,6 +246,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Error: {error}", file=sys.stderr)
                 return 1
             missing = unpublished_releases(args.output, releases)
+            if releases and not missing:
+                current = releases[0]
+                checksums_text = _fetch(
+                    asset_url(current, CHECKSUMS_ASSET), "application/octet-stream"
+                )
+                expected = build_manifest(current, parse_checksums(checksums_text.decode("utf-8")))
+                error = drift_error(args.output, expected)
+                if error:
+                    print(f"Error: {error}", file=sys.stderr)
+                    return 1
             if missing:
                 print(
                     f"{args.output.name} is behind {PRODUCER} by {len(missing)} "
@@ -224,8 +272,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(manifest, indent=4, ensure_ascii=False) + "\n"
-    args.output.write_text(text, encoding="utf-8")
+    args.output.write_text(render(manifest), encoding="utf-8")
     errors = validate_manifest(args.output)
     if errors:
         print("\n".join(errors), file=sys.stderr)
