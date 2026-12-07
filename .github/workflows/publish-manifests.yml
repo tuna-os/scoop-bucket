@@ -60,8 +60,15 @@ jobs:
           version=$(python3 -c 'import json; print(json.load(open("bucket/bluefin-cli.json"))["version"])')
           branch="publish/bluefin-cli-${version}"
           if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-            echo "Branch $branch already exists; its PR is waiting for review."
-            exit 0
+            waiting=$(gh pr list --head "$branch" --base main --state open \
+              --json number,isCrossRepository \
+              --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
+            if [ -n "$waiting" ]; then
+              echo "Branch $branch already exists; #${waiting} is waiting for review."
+              exit 0
+            fi
+            echo "::error::$branch exists with no open pull request (merged or closed), but bucket/ on main is not the manifest generated for bluefin-cli ${version}. Compare bucket/bluefin-cli.json on main with the output of scripts/update_manifest.py. Revert the change on main, or delete $branch so that the next run opens the pull request."
+            exit 1
           fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -87,5 +94,5 @@ jobs:
       - name: Fail when main lags the latest release
         if: steps.freshness.outcome == 'failure'
         run: |
-          echo "::error::bucket/bluefin-cli.json on main lags the latest bluefin-cli release by more than 24 hours. Merge the open manifest PR."
+          echo "::error::bucket/bluefin-cli.json on main is behind the latest bluefin-cli release by more than 24 hours, or is not the manifest generated for it. The freshness step above says which. Merge the open manifest PR, or revert the change to the manifest on main."
           exit 1
