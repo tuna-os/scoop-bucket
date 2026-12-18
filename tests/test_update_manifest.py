@@ -16,6 +16,7 @@ from scripts.update_manifest import (
     freshness_error,
     parse_checksums,
     render,
+    unpublished_releases,
 )
 from scripts.validate_manifests import validate_manifest
 
@@ -298,6 +299,36 @@ class MainTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("behind", out)
         self.assertIn("100000h window", out)
+
+
+class MalformedCommittedManifestTests(unittest.TestCase):
+    RELEASES = [
+        {"tag_name": "v1.2.3", "published_at": "2026-01-01T00:00:00Z"},
+    ]
+
+    def check(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bluefin-cli.json"
+            path.write_text(text, encoding="utf-8")
+            now = datetime(2026, 1, 10, tzinfo=timezone.utc)
+            return (
+                unpublished_releases(path, self.RELEASES),
+                freshness_error(path, self.RELEASES, now, timedelta(hours=1)),
+            )
+
+    def test_not_an_object(self):
+        missing, error = self.check("[]")
+        self.assertEqual(len(missing), 1)
+        self.assertIn("not a JSON object", error)
+
+    def test_invalid_json(self):
+        _, error = self.check("{bad")
+        self.assertIn("not readable JSON", error)
+
+    def test_missing_version(self):
+        missing, error = self.check("{}")
+        self.assertEqual(len(missing), 1)
+        self.assertIn("unpublished", error)
 
 
 if __name__ == "__main__":

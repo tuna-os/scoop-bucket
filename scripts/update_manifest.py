@@ -111,15 +111,34 @@ def build_manifest(release: dict, checksums: dict[str, str]) -> dict:
     }
 
 
+def malformed_manifest_error(manifest_path: Path) -> str | None:
+    """Return why the committed manifest cannot be read, or None when fine."""
+    if not manifest_path.is_file():
+        return None
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return f"{manifest_path.name} is not readable JSON: {exc}"
+    if not isinstance(data, dict):
+        return f"{manifest_path.name} is not a JSON object"
+    return None
+
+
+def committed_version(manifest_path: Path) -> str | None:
+    """The committed manifest's version, or None if missing or malformed."""
+    if malformed_manifest_error(manifest_path) or not manifest_path.is_file():
+        return None
+    version = json.loads(manifest_path.read_text(encoding="utf-8")).get("version")
+    return version if isinstance(version, str) else None
+
+
 def unpublished_releases(manifest_path: Path, releases: list[dict]) -> list[dict]:
     """Return the releases newer than the committed manifest, newest first.
 
     `releases` is newest first. Walk until the committed version is found; a
     missing manifest (or a version beyond the list) leaves every release.
     """
-    current = None
-    if manifest_path.is_file():
-        current = json.loads(manifest_path.read_text(encoding="utf-8")).get("version")
+    current = committed_version(manifest_path)
     missing = []
     for release in releases:
         if release_version(release) == current:
@@ -136,6 +155,9 @@ def freshness_error(
     Lag is measured from the oldest release the manifest is missing, so a
     producer that releases more often than the window cannot hide drift.
     """
+    malformed = malformed_manifest_error(manifest_path)
+    if malformed:
+        return malformed
     missing = unpublished_releases(manifest_path, releases)
     if not missing:
         return None
@@ -145,9 +167,7 @@ def freshness_error(
     if lag <= max_lag:
         return None
     hours = int(lag.total_seconds() // 3600)
-    current = None
-    if manifest_path.is_file():
-        current = json.loads(manifest_path.read_text(encoding="utf-8")).get("version")
+    current = committed_version(manifest_path)
     return (
         f"{manifest_path.name} is at {current or 'nothing'}, but {PRODUCER} "
         f"released {release_version(oldest)} {hours}h ago (limit "
