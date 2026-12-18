@@ -73,7 +73,10 @@ def release_version(release: dict) -> str:
 def asset_url(release: dict, name: str) -> str:
     for asset in release.get("assets", []):
         if asset.get("name") == name:
-            return asset["browser_download_url"]
+            url = asset.get("browser_download_url")
+            if not isinstance(url, str) or not url:
+                raise PublicationError(f"asset {name} has no browser_download_url")
+            return url
     raise PublicationError(f"release {release.get('tag_name')} has no asset {name}")
 
 
@@ -289,6 +292,9 @@ def main(argv: list[str] | None = None) -> int:
         manifest = build_manifest(release, parse_checksums(checksums_text.decode("utf-8")))
     except PublicationError as error:
         print(f"Error: {error}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, KeyError) as error:
+        print(f"Error: could not fetch or parse the release data: {error!r}", file=sys.stderr)
         return 1
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
