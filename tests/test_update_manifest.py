@@ -333,3 +333,52 @@ class MalformedCommittedManifestTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MainFetchErrorTests(unittest.TestCase):
+    def run_main(self, fetch, extra=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "bluefin-cli.json"
+            err = io.StringIO()
+            with mock.patch.object(update_manifest, "_fetch", fetch), \
+                    contextlib.redirect_stderr(err):
+                code = update_manifest.main(["--output", str(out), *extra])
+        return code, err.getvalue()
+
+    def test_http_error(self):
+        import urllib.error
+
+        def fetch(url, accept):
+            raise urllib.error.HTTPError(url, 403, "rate limited", {}, None)
+
+        for extra in ((), ("--check-freshness",)):
+            code, err = self.run_main(fetch, extra)
+            self.assertEqual(code, 1)
+            self.assertIn("Error:", err)
+
+    def test_invalid_json(self):
+        code, err = self.run_main(lambda url, accept: b"<html>")
+        self.assertEqual(code, 1)
+        self.assertIn("Error:", err)
+
+    def test_non_utf8_checksums(self):
+        release = {
+            "tag_name": "v1.2.3",
+            "assets": [{
+                "name": update_manifest.CHECKSUMS_ASSET,
+                "browser_download_url": "https://example.com/checksums.txt",
+            }],
+        }
+
+        def fetch(url, accept):
+            if url.startswith("https://api.github.com/"):
+                return json.dumps(release).encode()
+            return b"\xff\xfe\x00"
+
+        code, err = self.run_main(fetch)
+        self.assertEqual(code, 1)
+        self.assertIn("Error:", err)
+
+    def test_asset_without_download_url(self):
+        with self.assertRaises(PublicationError):
+            update_manifest.asset_url({"assets": [{"name": "x"}]}, "x")
