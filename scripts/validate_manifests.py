@@ -99,7 +99,7 @@ def validate_download(download: dict, location: str) -> list[str]:
 def validate_manifest(path: Path) -> list[str]:
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         return [f"{path}: invalid JSON: {error}"]
 
     if not isinstance(manifest, dict):
