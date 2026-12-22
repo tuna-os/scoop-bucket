@@ -300,6 +300,14 @@ class MainTests(unittest.TestCase):
         self.assertIn("behind", out)
         self.assertIn("100000h window", out)
 
+    def test_freshness_check_fails_when_there_are_no_stable_releases(self):
+        with mock.patch.object(update_manifest, "fetch_stable_releases", return_value=[]):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = update_manifest.main(["--check-freshness"])
+        self.assertEqual(code, 1)
+        self.assertIn("Error: no stable releases", err.getvalue())
+
 
 class MalformedCommittedManifestTests(unittest.TestCase):
     RELEASES = [

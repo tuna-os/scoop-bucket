@@ -259,6 +259,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.check_freshness:
             releases = fetch_stable_releases()
+            if not releases:
+                raise PublicationError(f"no stable releases published by {PRODUCER}")
             error = freshness_error(
                 args.output,
                 releases,
@@ -269,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Error: {error}", file=sys.stderr)
                 return 1
             missing = unpublished_releases(args.output, releases)
-            if releases and not missing:
+            if not missing:
                 current = releases[0]
                 checksums_text = _fetch(
                     asset_url(current, CHECKSUMS_ASSET), "application/octet-stream"
