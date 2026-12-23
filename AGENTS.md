@@ -95,6 +95,10 @@ python3 -m unittest discover -s tests   # validator unit tests
 ruff check .                            # lint configured in ruff.toml
 ```
 
+`cosmic-ray.toml` configures optional mutation testing of `scripts/`, which CI
+does not run. CONTRIBUTING.md has the commands and the equivalent survivors.
+Add a test for any other survivor.
+
 `ruff.toml` sets the lint rules and `codecov.yml` records a 45% project
 coverage target. `ci.yml` runs Ruff and enforces that target with coverage.py;
 it does not upload results because neither this repository nor the

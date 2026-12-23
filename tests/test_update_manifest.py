@@ -82,18 +82,27 @@ class BuildManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(PublicationError, AMD64):
             build_manifest(release(assets=assets), parse_checksums(CHECKSUMS))
 
+    def test_unusable_tag_or_download_url_is_an_error(self):
+        for value in (None, "", 7):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(PublicationError, "no tag_name"):
+                    update_manifest.release_version({"tag_name": value})
+                asset = {"name": AMD64, "browser_download_url": value}
+                with self.assertRaisesRegex(PublicationError, "no browser_download_url"):
+                    update_manifest.asset_url({"assets": [asset]}, AMD64)
+
     def test_checksums_accept_binary_mode_marker(self):
         self.assertEqual(parse_checksums(f"{'A' * 64} *{AMD64}\n"), {AMD64: "a" * 64})
 
 
 class FreshnessTests(unittest.TestCase):
-    def check(self, current_version, age, releases=None):
+    def check(self, current_version, age, releases=None, max_lag=timedelta(hours=24)):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "bluefin-cli.json"
             if current_version is not None:
                 path.write_text(json.dumps({"version": current_version}), encoding="utf-8")
             return freshness_error(
-                path, releases or [release()], PUBLISHED + age, timedelta(hours=24)
+                path, releases or [release()], PUBLISHED + age, max_lag
             )
 
     def test_matching_version_is_fresh_however_old(self):
@@ -106,6 +115,23 @@ class FreshnessTests(unittest.TestCase):
         error = self.check("1.2.2", timedelta(hours=25))
         self.assertIn("1.2.2", error)
         self.assertIn("1.2.3 25h ago", error)
+
+    def test_lag_equal_to_the_window_is_tolerated(self):
+        self.assertIsNone(self.check("1.2.2", timedelta(hours=24)))
+        self.assertIsNotNone(self.check("1.2.2", timedelta(hours=24, seconds=1)))
+
+    def test_error_states_lag_and_limit_in_hours(self):
+        # Long enough that an hour of 3599 or 3601 seconds changes the result.
+        error = self.check("1.2.2", timedelta(hours=7201), max_lag=timedelta(hours=7200))
+        self.assertIn("1.2.3 7201h ago (limit 7200h)", error)
+
+    def test_releases_older_than_the_committed_one_are_not_missing(self):
+        newest = release()
+        releases = [newest, release(tag_name="v1.2.2"), release(tag_name="v1.2.1")]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bluefin-cli.json"
+            path.write_text(json.dumps({"version": "1.2.2"}), encoding="utf-8")
+            self.assertEqual(unpublished_releases(path, releases), [newest])
 
     def test_missing_manifest_past_window_fails(self):
         self.assertIn("at nothing", self.check(None, timedelta(hours=25)))
@@ -133,6 +159,9 @@ class DriftTests(unittest.TestCase):
 
     def generated(self):
         return build_manifest(release(), parse_checksums(CHECKSUMS))
+
+    def test_render_writes_four_space_indent_and_literal_unicode(self):
+        self.assertEqual(render({"a": "\u2014"}), '{\n    "a": "\u2014"\n}\n')
 
     def test_generated_file_has_no_drift(self):
         self.assertIsNone(self.check(render(self.generated())))
@@ -169,20 +198,21 @@ class FetchTests(unittest.TestCase):
         ) as urlopen:
             urlopen.return_value.__enter__.return_value.read.return_value = b"body"
             body = update_manifest._fetch(url, "text/plain")
-        return body, urlopen.call_args.args[0]
+        return body, urlopen.call_args.args[0], urlopen.call_args.kwargs["timeout"]
 
     def test_token_authenticates_api_calls(self):
-        body, request = self.fetch("https://api.github.com/repos/x/y", "secret")
+        body, request, timeout = self.fetch("https://api.github.com/repos/x/y", "secret")
         self.assertEqual(body, b"body")
+        self.assertEqual(timeout, 60)
         self.assertEqual(request.get_header("Authorization"), "Bearer secret")
         self.assertEqual(request.get_header("Accept"), "text/plain")
 
     def test_token_is_not_sent_to_release_asset_hosts(self):
-        _, request = self.fetch("https://github.com/tuna-os/bluefin-cli/x.txt", "secret")
+        _, request, _ = self.fetch("https://github.com/tuna-os/bluefin-cli/x.txt", "secret")
         self.assertIsNone(request.get_header("Authorization"))
 
     def test_no_token_means_no_authorization_header(self):
-        _, request = self.fetch("https://api.github.com/repos/x/y", None)
+        _, request, _ = self.fetch("https://api.github.com/repos/x/y", None)
         self.assertIsNone(request.get_header("Authorization"))
 
     def test_latest_release_and_stable_list_use_the_producer_api(self):
@@ -221,7 +251,7 @@ class MainTests(unittest.TestCase):
 
     def test_writes_a_valid_manifest_creating_the_directory(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "bucket" / "bluefin-cli.json"
+            path = Path(directory) / "new" / "bucket" / "bluefin-cli.json"
             code, out, _ = self.run_main("--output", str(path))
             self.assertEqual(code, 0)
             self.assertIn("for bluefin-cli 1.2.3", out)
@@ -299,6 +329,31 @@ class MainTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("behind", out)
         self.assertIn("100000h window", out)
+
+    def test_freshness_check_allows_24_hours_by_default(self):
+        with mock.patch.object(update_manifest, "freshness_error", return_value="stale") as check:
+            code, _, _ = self.run_main("--check-freshness")
+        self.assertEqual(code, 1)
+        self.assertEqual(check.call_args.args[3], timedelta(hours=24))
+
+    def test_freshness_check_compares_with_the_newest_release(self):
+        older = release(tag_name="v1.2.2", assets=[])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bluefin-cli.json"
+            path.write_text(
+                render(build_manifest(release(), parse_checksums(CHECKSUMS))), encoding="utf-8"
+            )
+            code, out, err = self.run_main(
+                "--output", str(path), "--check-freshness", stable=[release(), older]
+            )
+        self.assertEqual(code, 0, err)
+        self.assertIn("is current with tuna-os/bluefin-cli v1.2.3.", out)
+
+    def test_help_describes_the_script(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            update_manifest.main(["--help"])
+        self.assertIn("Generate bucket/bluefin-cli.json", out.getvalue())
 
     def test_freshness_check_fails_when_there_are_no_stable_releases(self):
         with mock.patch.object(update_manifest, "fetch_stable_releases", return_value=[]):

@@ -1,0 +1,19 @@
+# Mutation testing for the only logic in this repository. CONTRIBUTING.md has
+# the commands and the list of equivalent mutants.
+[cosmic-ray]
+module-path = ["scripts/validate_manifests.py", "scripts/update_manifest.py"]
+# Seconds for one run of the suite. A timeout counts as a killed mutant, so keep
+# this well above the time of a normal run: the fuzz test writes thousands of
+# files and takes about a minute on a slow disk.
+timeout = 300.0
+excluded-modules = []
+test-command = "python3 -m unittest discover -s tests --failfast"
+
+[cosmic-ray.distributor]
+name = "local"
+
+# Seven of the eight `|` operators are in annotations such as `str | None`,
+# which Python 3.14 does not evaluate, so their mutants cannot be killed. The
+# eighth is the key union in drift_error, which the DriftTests cover.
+[cosmic-ray.filters.operators-filter]
+exclude-operators = ["core/ReplaceBinaryOperator_BitOr_.*"]

@@ -2,9 +2,14 @@
 __pycache__/
 *.py[cod]
 
+# Virtual environment for the mutation testing tool.
+.venv/
+
 # Local caches and reports from the lint and coverage tooling this repository
 # configures in ruff.toml and codecov.yml.
 .ruff_cache/
+# Cosmic Ray session (see CONTRIBUTING.md).
+mutation.sqlite
 .coverage
 .coverage.*
 htmlcov/

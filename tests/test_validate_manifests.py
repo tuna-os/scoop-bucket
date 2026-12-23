@@ -1,4 +1,5 @@
 import json
+import string
 import tempfile
 import unittest
 from pathlib import Path
@@ -122,6 +123,32 @@ class ManifestValidationTests(unittest.TestCase):
             self.assertTrue(any("valid https URL" in error for error in errors))
 
 
+    def test_rejects_urls_that_only_resemble_https(self):
+        for url in ("https:/example.com/a.zip", "https.example.com/a.zip",
+                    "ftp://example.com/?u=https://example.com/a.zip", "", 7):
+            for manifest in (VALID | {"url": url}, VALID | {"url": [url], "hash": [SHA256_A]}):
+                with self.subTest(url=manifest["url"]), tempfile.TemporaryDirectory() as directory:
+                    errors = validate_manifest(self.write_manifest(Path(directory), manifest))
+                    self.assertTrue(any("valid https URL" in error for error in errors), errors)
+
+    def test_reports_more_hashes_than_urls(self):
+        manifest = VALID | {"url": ["https://example.com/a.zip"], "hash": [SHA256_A, SHA256_B]}
+        with tempfile.TemporaryDirectory() as directory:
+            errors = validate_manifest(self.write_manifest(Path(directory), manifest))
+            self.assertTrue(any("equal length" in error for error in errors), errors)
+
+    def test_accepts_a_digest_that_uses_every_hex_character(self):
+        digest = ("0123456789abcdefABCDEF" * 3)[:64]
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_manifest(Path(directory), VALID | {"hash": digest})
+            self.assertEqual(validate_manifest(path), [])
+
+    def test_accepts_a_version_that_uses_every_allowed_character(self):
+        version = string.ascii_letters + string.digits + ".-+_"
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_manifest(Path(directory), VALID | {"version": version})
+            self.assertEqual(validate_manifest(path), [])
+
     def test_accepts_a_bare_sha256_digest(self):
         manifest = VALID | {"hash": "a" * 64}
         with tempfile.TemporaryDirectory() as directory:
@@ -135,7 +162,8 @@ class ManifestValidationTests(unittest.TestCase):
                 self.assertTrue(any("is not accepted" in error for error in errors))
 
     def test_rejects_malformed_digest_bodies(self):
-        for digest in ("sha256:abc", "sha256:" + "z" * 64, "sha512:" + "a" * 64):
+        for digest in ("sha256:abc", "sha256:" + "z" * 64, "sha512:" + "a" * 64,
+                       "sha256:" + "a" * 65):
             with self.subTest(hash=digest), tempfile.TemporaryDirectory() as directory:
                 manifest = VALID | {"hash": digest}
                 errors = validate_manifest(self.write_manifest(Path(directory), manifest))
@@ -271,6 +299,13 @@ class ManifestValidationTests(unittest.TestCase):
                 self.write_manifest(bucket, VALID)
                 (bucket / relative).write_text("{}", encoding="utf-8")
                 self.assertEqual(main(bucket), 1)
+
+    def test_main_ignores_files_that_are_not_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bucket = Path(directory)
+            self.write_manifest(bucket)
+            (bucket / "notes.txt").write_text("not a manifest", encoding="utf-8")
+            self.assertEqual(main(bucket), 0)
 
     def test_empty_bucket_is_valid_during_repository_bootstrap(self):
         with tempfile.TemporaryDirectory() as directory:
