@@ -1,0 +1,4 @@
+# Development-only tool for mutation testing (see CONTRIBUTING.md). CI does not
+# install it, and scripts/ must not import it.
+# Renovate updates the version (see renovate.json).
+cosmic-ray==8.9.0
