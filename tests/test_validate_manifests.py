@@ -125,7 +125,10 @@ class ManifestValidationTests(unittest.TestCase):
 
     def test_rejects_urls_that_only_resemble_https(self):
         for url in ("https:/example.com/a.zip", "https.example.com/a.zip",
-                    "ftp://example.com/?u=https://example.com/a.zip", "", 7):
+                    "ftp://example.com/?u=https://example.com/a.zip", "", 7,
+                    "https://", "https:///a.zip", "https://  /a.zip",
+                    "https://:443/a.zip", "https://[/a.zip",
+                    "https://example.com/a b.zip", "https://example.com/a.zip\n"):
             for manifest in (VALID | {"url": url}, VALID | {"url": [url], "hash": [SHA256_A]}):
                 with self.subTest(url=manifest["url"]), tempfile.TemporaryDirectory() as directory:
                     errors = validate_manifest(self.write_manifest(Path(directory), manifest))

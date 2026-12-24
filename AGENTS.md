@@ -82,8 +82,9 @@ dormant second writer; do not configure that token.
 - **Standard library for validator.** The validator and its unit tests use only
   the Python standard library. CI separately installs coverage for its coverage
   gate; keep dependencies out of the validator itself.
-- **URLs must be `https://`.** `_is_valid_url` is a literal
-  `url.startswith("https://")` — plain `http` is rejected, not warned about.
+- **URLs must be `https://` with a host.** `_is_valid_url` requires the literal
+  `https://` prefix, a non-empty host and no whitespace — plain `http` is
+  rejected, not warned about.
 - Architecture-specific downloads are validated per architecture, and paired
   `url`/`hash` lists must have equal length.
 
