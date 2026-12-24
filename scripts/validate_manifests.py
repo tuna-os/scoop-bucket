@@ -4,6 +4,7 @@
 import json
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 REQUIRED_FIELDS = ("version", "description", "homepage", "license")
@@ -48,8 +49,16 @@ def _version_error(version: object, location: str) -> str | None:
     return None
 
 
-def _is_valid_url(url: str) -> bool:
-    return isinstance(url, str) and url.startswith("https://")
+def _is_valid_url(url: object) -> bool:
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return False
+    # Checked on the raw string: urlsplit silently drops tabs and newlines.
+    if any(character.isspace() for character in url):
+        return False
+    try:
+        return bool(urlsplit(url).hostname)
+    except ValueError:  # malformed IPv6 host, such as "https://["
+        return False
 
 
 def _hash_error(digest: object, location: str) -> str | None:
