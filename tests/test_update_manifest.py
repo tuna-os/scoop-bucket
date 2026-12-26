@@ -445,3 +445,73 @@ class MainFetchErrorTests(unittest.TestCase):
     def test_asset_without_download_url(self):
         with self.assertRaises(PublicationError):
             update_manifest.asset_url({"assets": [{"name": "x"}]}, "x")
+
+
+class MainPayloadShapeTests(unittest.TestCase):
+    """Wrong-typed API JSON is reported as an error line, never a traceback."""
+
+    MODES = ((), ("--check-freshness",))
+
+    def assert_error(self, payload, expected, extra=(), committed=None):
+        body = json.dumps(payload).encode()
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "bluefin-cli.json"
+            if committed:
+                out.write_text(committed, encoding="utf-8")
+            with mock.patch.object(update_manifest, "_fetch", lambda url, accept: body), \
+                    contextlib.redirect_stderr(err):
+                code = update_manifest.main(["--output", str(out), *extra])
+            self.assertEqual(out.read_text(encoding="utf-8") if out.exists() else None, committed)
+        self.assertEqual(code, 1)
+        self.assertIn("Error:", err.getvalue())
+        self.assertIn(expected, err.getvalue())
+
+    def test_payloads_from_the_report(self):
+        cases = (
+            ({"message": "x"}, "no asset", "not a list"),
+            (None, "not a JSON object", "not a list"),
+            ({"tag_name": "v1", "assets": None}, "assets is not a list", "not a list"),
+            ([1], "not a JSON object", "not a JSON object"),
+        )
+        for payload, generate, check in cases:
+            for extra, expected in zip(self.MODES, (generate, check)):
+                with self.subTest(payload=payload, extra=extra):
+                    self.assert_error(payload, expected, extra)
+
+    def test_wrong_typed_assets(self):
+        for assets, expected in (
+            (None, "assets is not a list"),
+            ({}, "assets is not a list"),
+            ([1], "asset that is not a JSON object"),
+        ):
+            bad = release(assets=assets)
+            for extra, payload in zip(self.MODES, (bad, [bad])):
+                with self.subTest(assets=assets, extra=extra):
+                    # A current manifest makes check mode go on to read the assets.
+                    self.assert_error(payload, expected, extra, '{"version": "1.2.3"}')
+
+    def test_unusable_published_at(self):
+        missing = release()
+        del missing["published_at"]
+        for bad in (
+            missing,
+            release(published_at=None),
+            release(published_at=7),
+            release(published_at="2026-11-18T12:00:00"),
+        ):
+            # Generate mode never reads published_at; without assets it fails anyway.
+            for extra, payload in zip(self.MODES, (bad | {"assets": None}, [bad])):
+                with self.subTest(published_at=bad.get("published_at"), extra=extra):
+                    expected = "published_at" if extra else "assets is not a list"
+                    self.assert_error(payload, expected, extra)
+
+    def test_max_lag_hours_out_of_range(self):
+        for value in ("inf", "-inf", "nan", "1e300"):
+            for extra in self.MODES:
+                with self.subTest(value=value, extra=extra):
+                    self.assert_error(
+                        [release()] if extra else release(),
+                        "--max-lag-hours",
+                        (*extra, f"--max-lag-hours={value}"),
+                    )

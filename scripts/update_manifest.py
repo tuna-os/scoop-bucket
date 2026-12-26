@@ -70,8 +70,32 @@ def release_version(release: dict) -> str:
     return tag.removeprefix("v")
 
 
+def require_release(release: object) -> dict:
+    if not isinstance(release, dict):
+        raise PublicationError("GitHub API returned a release that is not a JSON object")
+    return release
+
+
+def published_time(release: dict) -> datetime:
+    value = release.get("published_at")
+    if isinstance(value, str):
+        published = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if published.tzinfo:
+            return published
+    raise PublicationError(
+        f"release {release.get('tag_name')} has no usable published_at: {value!r}"
+    )
+
+
 def asset_url(release: dict, name: str) -> str:
-    for asset in release.get("assets", []):
+    assets = release.get("assets", [])
+    if not isinstance(assets, list):
+        raise PublicationError(f"release {release.get('tag_name')} assets is not a list")
+    for asset in assets:
+        if not isinstance(asset, dict):
+            raise PublicationError(
+                f"release {release.get('tag_name')} has an asset that is not a JSON object"
+            )
         if asset.get("name") == name:
             url = asset.get("browser_download_url")
             if not isinstance(url, str) or not url:
@@ -165,8 +189,7 @@ def freshness_error(
     if not missing:
         return None
     oldest = missing[-1]
-    published = datetime.fromisoformat(oldest["published_at"].replace("Z", "+00:00"))
-    lag = now - published
+    lag = now - published_time(oldest)
     if lag <= max_lag:
         return None
     hours = int(lag.total_seconds() // 3600)
@@ -222,13 +245,16 @@ def _fetch(url: str, accept: str) -> bytes:
 
 def fetch_latest_release() -> dict:
     url = f"https://api.github.com/repos/{PRODUCER}/releases/latest"
-    return json.loads(_fetch(url, "application/vnd.github+json"))
+    return require_release(json.loads(_fetch(url, "application/vnd.github+json")))
 
 
 def fetch_stable_releases() -> list[dict]:
     """Stable releases, newest first (one page of the releases list)."""
     url = f"https://api.github.com/repos/{PRODUCER}/releases?per_page=100"
     releases = json.loads(_fetch(url, "application/vnd.github+json"))
+    if not isinstance(releases, list):
+        raise PublicationError("GitHub API returned releases that are not a list")
+    releases = [require_release(r) for r in releases]
     return [r for r in releases if not r.get("draft") and not r.get("prerelease")]
 
 
@@ -257,6 +283,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        try:
+            max_lag = timedelta(hours=args.max_lag_hours)
+        except (OverflowError, ValueError) as error:
+            raise PublicationError(
+                f"--max-lag-hours {args.max_lag_hours} is out of range"
+            ) from error
         if args.check_freshness:
             releases = fetch_stable_releases()
             if not releases:
@@ -265,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.output,
                 releases,
                 datetime.now(timezone.utc),
-                timedelta(hours=args.max_lag_hours),
+                max_lag,
             )
             if error:
                 print(f"Error: {error}", file=sys.stderr)
