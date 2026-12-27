@@ -2,6 +2,7 @@
 """Validate the repository's Scoop manifests without external dependencies."""
 
 import json
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,6 +16,31 @@ SUPPORTED_ARCHITECTURES = frozenset({"32bit", "64bit", "arm64"})
 # resistant algorithms are accepted here: a manifest pinned with md5: or sha1:
 # would install under an algorithm an attacker can forge a collision for.
 HASH_DIGEST_LENGTHS = {"sha256": 64, "sha512": 128}
+# Placeholders Scoop fills in before it downloads from an autoupdate or checkver
+# URL. The version ones are defined everywhere; the others are defined only for
+# "autoupdate ... hash.url", where Scoop derives them from the download URL
+# that is already validated. Longer names come first so that "$urlNoExt" is not
+# read as "$url" followed by "NoExt".
+VERSION_PLACEHOLDERS = (
+    "$preReleaseVersion",
+    "$underscoreVersion",
+    "$majorVersion",
+    "$minorVersion",
+    "$patchVersion",
+    "$cleanVersion",
+    "$buildVersion",
+    "$dashVersion",
+    "$dotVersion",
+    "$version",
+)
+HASH_URL_PLACEHOLDERS = {
+    "$basenameNoExt": "file",
+    "$basename": "file.zip",
+    "$urlNoExt": "https://example.com/file",
+    "$url": "https://example.com/file.zip",
+    "$baseurl": "https://example.com",
+}
+MATCH_PLACEHOLDER = re.compile(r"\$match\w*")
 HEX_DIGITS = set("0123456789abcdefABCDEF")
 VERSION_CHARACTERS = set(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-+_"
@@ -109,6 +135,117 @@ def validate_download(download: dict, location: str) -> list[str]:
     return errors
 
 
+def _autoupdate_url_error(url: object, location: str, *, hash_url: bool = False) -> str | None:
+    # Dummy values keep a template such as "$baseurl/checksums.txt" from failing
+    # the https check. A dummy never supplies the scheme of a URL that lacks
+    # one, so a placeholder cannot hide an http:// URL.
+    if isinstance(url, str):
+        if hash_url:
+            for placeholder, dummy in HASH_URL_PLACEHOLDERS.items():
+                url = url.replace(placeholder, dummy)
+        for placeholder in VERSION_PLACEHOLDERS:
+            url = url.replace(placeholder, "1.0.0")
+        url = MATCH_PLACEHOLDER.sub("1", url)
+    if _is_valid_url(url):
+        return None
+    return f"{location}: url must be a valid https URL"
+
+
+def _autoupdate_urls(value: object, location: str) -> list[str]:
+    if isinstance(value, list):
+        if not value:
+            return [f"{location}: url must not be an empty list"]
+        return [
+            error
+            for index, item in enumerate(value)
+            if (error := _autoupdate_url_error(item, f"{location}[{index}]"))
+        ]
+    error = _autoupdate_url_error(value, location)
+    return [error] if error else []
+
+
+def _autoupdate_hash_errors(digest: object, location: str) -> list[str]:
+    # The hash is extracted from a file at autoupdate time, so it is not
+    # required here; only a URL that the extraction downloads is checked.
+    if isinstance(digest, str):
+        return []
+    if isinstance(digest, list):
+        return [
+            error
+            for index, item in enumerate(digest)
+            for error in _autoupdate_hash_errors(item, f"{location}[{index}]")
+        ]
+    if not isinstance(digest, dict):
+        return [f"{location}: must be a string, list or object"]
+    errors = _key_errors(digest, location)
+    if "url" in digest:
+        error = _autoupdate_url_error(digest["url"], f"{location}.url", hash_url=True)
+        if error:
+            errors.append(error)
+    return errors
+
+
+def _autoupdate_download_errors(download: object, location: str) -> list[str]:
+    if not isinstance(download, dict):
+        return [f"{location}: must be an object"]
+    # Key case is checked by the caller, which owns the object's keys.
+    errors: list[str] = []
+    if "url" in download:
+        errors.extend(_autoupdate_urls(download["url"], f"{location}.url"))
+    if "hash" in download:
+        errors.extend(_autoupdate_hash_errors(download["hash"], f"{location}.hash"))
+    return errors
+
+
+def _unsupported_architecture(location: str) -> str:
+    accepted = ", ".join(sorted(SUPPORTED_ARCHITECTURES))
+    return f"{location}: unsupported architecture; use {accepted}"
+
+
+def validate_autoupdate(autoupdate: object, location: str) -> list[str]:
+    if not isinstance(autoupdate, dict):
+        return [f"{location}: autoupdate must be an object"]
+    location = f"{location} autoupdate"
+    errors = _key_errors(autoupdate, location)
+    errors.extend(
+        _autoupdate_download_errors(
+            {key: value for key, value in autoupdate.items() if key != "architecture"},
+            location,
+        )
+    )
+    architecture = autoupdate.get("architecture")
+    if "architecture" in autoupdate:
+        if not isinstance(architecture, dict) or not architecture:
+            errors.append(f"{location}.architecture: must be a non-empty object")
+        else:
+            for name, download in architecture.items():
+                if name not in SUPPORTED_ARCHITECTURES:
+                    errors.append(_unsupported_architecture(f"{location}.architecture.{name}"))
+                entry = f"{location}.architecture.{name}"
+                if isinstance(download, dict):
+                    errors.extend(_key_errors(download, entry))
+                errors.extend(_autoupdate_download_errors(download, entry))
+    return errors
+
+
+def validate_checkver(checkver: object, location: str) -> list[str]:
+    # Scoop fetches checkver.url, and checkver.github, to learn the next
+    # version. A string checkver is a regular expression run against the
+    # homepage, not a URL.
+    location = f"{location} checkver"
+    if isinstance(checkver, str):
+        return []
+    if not isinstance(checkver, dict):
+        return [f"{location}: checkver must be a string or an object"]
+    errors = _key_errors(checkver, location)
+    for field in ("url", "github"):
+        if field in checkver:
+            error = _autoupdate_url_error(checkver[field], f"{location}.{field}")
+            if error:
+                errors.append(error)
+    return errors
+
+
 def validate_manifest(path: Path) -> list[str]:
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -130,6 +267,11 @@ def validate_manifest(path: Path) -> list[str]:
     if error := _version_error(manifest.get("version"), str(path)):
         errors.append(error)
 
+    if "autoupdate" in manifest:
+        errors.extend(validate_autoupdate(manifest["autoupdate"], str(path)))
+    if "checkver" in manifest:
+        errors.extend(validate_checkver(manifest["checkver"], str(path)))
+
     architecture = manifest.get("architecture")
     # Scoop reads url and hash from the architecture entry first and from the
     # top level second. A top-level download next to `architecture` is the one
@@ -143,10 +285,7 @@ def validate_manifest(path: Path) -> list[str]:
     else:
         for name, download in architecture.items():
             if name not in SUPPORTED_ARCHITECTURES:
-                accepted = ", ".join(sorted(SUPPORTED_ARCHITECTURES))
-                errors.append(
-                    f"{path} architecture.{name}: unsupported architecture; use {accepted}"
-                )
+                errors.append(_unsupported_architecture(f"{path} architecture.{name}"))
             if not isinstance(download, dict):
                 errors.append(f"{path} architecture.{name}: must be an object")
             else:

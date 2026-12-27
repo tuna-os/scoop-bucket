@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.update_manifest import build_manifest, parse_checksums
 from scripts.validate_manifests import main, validate_manifest
 
 
@@ -395,6 +396,228 @@ class ManifestValidationTests(unittest.TestCase):
             with self.subTest(test_case=test_case), tempfile.TemporaryDirectory() as directory:
                 errors = validate_manifest(self.write_manifest(Path(directory), manifest))
                 self.assertGreater(len(errors), 0, f"Expected errors for {test_case}")
+
+
+class AutoupdateValidationTests(unittest.TestCase):
+    def errors(self, autoupdate) -> list[str]:
+        manifest = VALID | {"autoupdate": autoupdate}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tool.json"
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            return validate_manifest(path)
+
+    def test_accepts_placeholders_without_a_hash(self):
+        for autoupdate in (
+            {"url": "https://example.com/$version/tool.zip"},
+            {"url": ["https://example.com/$version/a.zip", "https://example.com/b.zip"]},
+            {"architecture": {"64bit": {"url": "https://example.com/$version/x.zip"}}},
+            {"architecture": {"arm64": {"url": ["https://example.com/$version/x.zip"]}}},
+            {"hash": {"url": "$baseurl/checksums.txt"}},
+            {"hash": {"url": "https://example.com/$version/checksums.txt"}},
+            {"hash": "literal"},
+            {"hash": ["literal", {"url": "$baseurl/sums"}]},
+            {"hash": {"url": "$url.sha256"}},
+            {"hash": {"url": "$urlNoExt.sha256"}},
+            {"hash": {"url": "https://example.com/$basename.sha256"}},
+            {"hash": {"url": "https://example.com/$basenameNoExt.sha256"}},
+            {"hash": {"url": "$baseurl/$majorVersion.$minorVersion/sums"}},
+            {"url": "https://example.com/$dotVersion/$underscoreVersion/$dashVersion/x.zip"},
+            {"url": "https://example.com/$cleanVersion/$matchHead/x.zip"},
+            {"architecture": {"64bit": {"url": "https://example.com/x.zip",
+                                        "hash": {"url": "$url.sha256"}}}},
+            {"architecture": {"64bit": {"url": "https://example.com/x.zip",
+                                        "hash": {"url": "$baseurl/sums"}}}},
+        ):
+            with self.subTest(autoupdate=autoupdate):
+                self.assertEqual(self.errors(autoupdate), [])
+
+    def test_rejects_http_empty_and_malformed_urls(self):
+        for autoupdate in (
+            {"url": "http://e.com/$version"},
+            {"url": ""},
+            {"url": []},
+            {"url": ["https://e.com/ok", "http://e.com/bad"]},
+            {"url": 7},
+            {"url": "https://e.com/a b"},
+            {"url": "$version/tool.zip"},
+            {"url": "$baseurl/tool.zip"},
+            {"architecture": {"64bit": {"url": "http://e.com/$version"}}},
+            {"architecture": {"64bit": {"url": ""}}},
+            {"architecture": {"64bit": {"url": ["http://e.com/$version"]}}},
+            {"architecture": {"64bit": {"url": None}}},
+            {"architecture": {"64bit": {"url": "https://e.com/x", "hash": {"url": "http://e.com/sums"}}}},
+            {"hash": {"url": "http://e.com/$version/sums"}},
+            {"hash": {"url": ""}},
+            {"hash": {"url": 5}},
+            {"hash": {"url": "http://e.com/$url.sha256"}},
+            {"hash": {"url": "$basename.sha256"}},
+            {"url": "$url.zip"},
+            {"hash": [{"url": "http://e.com/sums"}]},
+            {"architecture": {"64bit": {"url": "https://e.com/x",
+                                        "hash": [{"url": "http://e.com/sums"}]}}},
+        ):
+            with self.subTest(autoupdate=autoupdate):
+                errors = self.errors(autoupdate)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("autoupdate", errors[0])
+
+    def test_rejects_wrong_typed_autoupdate(self):
+        for autoupdate in ([], ["https://e.com/x"], "https://e.com/x", 3, None):
+            with self.subTest(autoupdate=autoupdate):
+                errors = self.errors(autoupdate)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("autoupdate must be an object", errors[0])
+
+    def test_rejects_wrong_typed_nested_blocks(self):
+        for autoupdate in (
+            {"architecture": []},
+            {"architecture": {}},
+            {"architecture": {"64bit": "https://e.com/x"}},
+            {"hash": 5},
+            {"architecture": {"64bit": {"url": "https://e.com/x", "hash": 5}}},
+        ):
+            with self.subTest(autoupdate=autoupdate):
+                errors = self.errors(autoupdate)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("autoupdate", errors[0])
+
+    def test_rejects_upper_case_keys_in_hash_objects(self):
+        for autoupdate in (
+            {"hash": {"URL": "http://e.com/s"}},
+            {"hash": [{"URL": "http://e.com/s"}]},
+            {"hash": ["literal", {"Url": "https://e.com/s"}]},
+            {"architecture": {"64bit": {"url": "https://e.com/x",
+                                        "hash": {"URL": "http://e.com/s"}}}},
+            {"architecture": {"64bit": {"url": "https://e.com/x",
+                                        "hash": [{"URL": "http://e.com/s"}]}}},
+        ):
+            with self.subTest(autoupdate=autoupdate):
+                errors = self.errors(autoupdate)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("key", errors[0])
+                self.assertIn("lower-case", errors[0])
+
+    def test_reports_an_upper_case_key_under_autoupdate_once(self):
+        for autoupdate in (
+            {"URL": "http://e.com/x"},
+            {"Url": "https://e.com/x"},
+            {"Architecture": {"64bit": {"url": "https://e.com/x"}}},
+            {"Hash": "literal"},
+            {"url": "https://e.com/x", "Extract_dir": "x"},
+        ):
+            with self.subTest(autoupdate=autoupdate):
+                errors = self.errors(autoupdate)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("lower-case", errors[0])
+
+    def test_reports_an_upper_case_key_in_an_architecture_entry_once(self):
+        errors = self.errors({"architecture": {"64bit": {"URL": "http://e.com/x"}}})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("key 'URL' must be lower-case ASCII", errors[0])
+
+    def test_rejects_unsupported_architecture_names(self):
+        for name in ("x64", "64BIT", "Arm64", "amd64", ""):
+            with self.subTest(name=name):
+                errors = self.errors({"architecture": {name: {"url": "https://e.com/x"}}})
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(f"autoupdate.architecture.{name}", errors[0])
+                self.assertIn("unsupported architecture", errors[0])
+
+    def test_unsupported_architecture_is_reported_with_a_bad_url(self):
+        errors = self.errors({"architecture": {"x64": {"url": "http://e.com/x"}}})
+        self.assertEqual(len(errors), 2, errors)
+
+    def test_accepts_every_supported_architecture(self):
+        architecture = {
+            name: {"url": f"https://e.com/$version/{name}.zip"}
+            for name in ("32bit", "64bit", "arm64")
+        }
+        self.assertEqual(self.errors({"architecture": architecture}), [])
+
+    def test_generated_manifest_validates_and_http_autoupdate_does_not(self):
+        release = {
+            "tag_name": "v1.2.3",
+            "assets": [
+                {"name": name, "browser_download_url": f"https://example.com/{name}"}
+                for name in ("bluefin-cli_1.2.3_windows_amd64.zip", "bluefin-cli_1.2.3_windows_arm64.zip")
+            ],
+        }
+        checksums = parse_checksums(
+            f"{'a' * 64}  bluefin-cli_1.2.3_windows_amd64.zip\n"
+            f"{'b' * 64}  bluefin-cli_1.2.3_windows_arm64.zip\n"
+        )
+        manifest = build_manifest(release, checksums)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bluefin-cli.json"
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            self.assertEqual(validate_manifest(path), [])
+            url = manifest["autoupdate"]["architecture"]["64bit"]["url"]
+            manifest["autoupdate"]["architecture"]["64bit"]["url"] = url.replace("https:", "http:")
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            self.assertEqual(len(validate_manifest(path)), 1)
+
+
+class CheckverValidationTests(unittest.TestCase):
+    def errors(self, checkver) -> list[str]:
+        manifest = VALID | {"checkver": checkver}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tool.json"
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            return validate_manifest(path)
+
+    def test_accepts_the_forms_scoop_documents(self):
+        for checkver in (
+            "github",
+            "v([\\d.]+)",
+            {"github": "https://github.com/tuna-os/bluefin-cli"},
+            {"url": "https://example.com/releases", "regex": "v([\\d.]+)"},
+            {"url": "https://example.com/api", "jsonpath": "$.version"},
+            {"sourceforge": "project/path"},
+            {"re": "v(.+)"},
+            {},
+        ):
+            with self.subTest(checkver=checkver):
+                self.assertEqual(self.errors(checkver), [])
+
+    def test_rejects_http_empty_and_malformed_urls(self):
+        for checkver in (
+            {"github": "http://github.com/tuna-os/bluefin-cli"},
+            {"github": ""},
+            {"github": 5},
+            {"github": None},
+            {"github": "https://github.com/a b"},
+            {"url": "http://example.com/releases"},
+            {"url": ""},
+            {"url": ["https://example.com/releases"]},
+            {"url": 7},
+            {"url": "example.com/releases"},
+        ):
+            with self.subTest(checkver=checkver):
+                errors = self.errors(checkver)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("checkver", errors[0])
+
+    def test_rejects_wrong_typed_checkver(self):
+        for checkver in ([], ["https://e.com/x"], 3, None, True):
+            with self.subTest(checkver=checkver):
+                errors = self.errors(checkver)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("checkver must be a string or an object", errors[0])
+
+    def test_rejects_upper_case_keys(self):
+        for checkver in (
+            {"URL": "http://e.com/x"},
+            {"GitHub": "http://e.com/x"},
+        ):
+            with self.subTest(checkver=checkver):
+                errors = self.errors(checkver)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("lower-case", errors[0])
+
+    def test_generated_manifest_checkver_validates(self):
+        from scripts.update_manifest import HOMEPAGE
+
+        self.assertEqual(self.errors({"github": HOMEPAGE}), [])
 
 
 if __name__ == "__main__":
