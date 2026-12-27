@@ -394,10 +394,6 @@ class MalformedCommittedManifestTests(unittest.TestCase):
         self.assertIn("unpublished", error)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class MainFetchErrorTests(unittest.TestCase):
     def run_main(self, fetch, extra=()):
         with tempfile.TemporaryDirectory() as tmp:
@@ -515,3 +511,7 @@ class MainPayloadShapeTests(unittest.TestCase):
                         "--max-lag-hours",
                         (*extra, f"--max-lag-hours={value}"),
                     )
+
+
+if __name__ == "__main__":
+    unittest.main()
