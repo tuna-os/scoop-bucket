@@ -105,6 +105,85 @@ def validate_download(download: dict, location: str) -> list[str]:
     return errors
 
 
+def _autoupdate_url_error(url: object, location: str, *, baseurl: bool = False) -> str | None:
+    # Scoop substitutes $version, and $baseurl in a hash URL, before it
+    # downloads. Dummy values keep a template such as "$baseurl/checksums.txt"
+    # from failing the https check; a scheme inside a placeholder cannot hide.
+    if isinstance(url, str):
+        url = url.replace("$version", "1.0.0")
+        if baseurl:
+            url = url.replace("$baseurl", "https://example.com")
+    if _is_valid_url(url):
+        return None
+    return f"{location}: url must be a valid https URL"
+
+
+def _autoupdate_urls(value: object, location: str) -> list[str]:
+    if isinstance(value, list):
+        if not value:
+            return [f"{location}: url must not be an empty list"]
+        return [
+            error
+            for index, item in enumerate(value)
+            if (error := _autoupdate_url_error(item, f"{location}[{index}]"))
+        ]
+    error = _autoupdate_url_error(value, location)
+    return [error] if error else []
+
+
+def _autoupdate_hash_errors(digest: object, location: str) -> list[str]:
+    # The hash is extracted from a file at autoupdate time, so it is not
+    # required here; only a URL that the extraction downloads is checked.
+    if isinstance(digest, str):
+        return []
+    if isinstance(digest, list):
+        return [
+            error
+            for index, item in enumerate(digest)
+            for error in _autoupdate_hash_errors(item, f"{location}[{index}]")
+        ]
+    if not isinstance(digest, dict):
+        return [f"{location}: must be a string, list or object"]
+    if "url" not in digest:
+        return []
+    error = _autoupdate_url_error(digest["url"], f"{location}.url", baseurl=True)
+    return [error] if error else []
+
+
+def _autoupdate_download_errors(download: object, location: str) -> list[str]:
+    if not isinstance(download, dict):
+        return [f"{location}: must be an object"]
+    errors = _key_errors(download, location)
+    if "url" in download:
+        errors.extend(_autoupdate_urls(download["url"], f"{location}.url"))
+    if "hash" in download:
+        errors.extend(_autoupdate_hash_errors(download["hash"], f"{location}.hash"))
+    return errors
+
+
+def validate_autoupdate(autoupdate: object, location: str) -> list[str]:
+    if not isinstance(autoupdate, dict):
+        return [f"{location}: autoupdate must be an object"]
+    location = f"{location} autoupdate"
+    errors = _key_errors(autoupdate, location)
+    errors.extend(
+        _autoupdate_download_errors(
+            {key: value for key, value in autoupdate.items() if key != "architecture"},
+            location,
+        )
+    )
+    architecture = autoupdate.get("architecture")
+    if "architecture" in autoupdate:
+        if not isinstance(architecture, dict) or not architecture:
+            errors.append(f"{location}.architecture: must be a non-empty object")
+        else:
+            for name, download in architecture.items():
+                errors.extend(
+                    _autoupdate_download_errors(download, f"{location}.architecture.{name}")
+                )
+    return errors
+
+
 def validate_manifest(path: Path) -> list[str]:
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -125,6 +204,9 @@ def validate_manifest(path: Path) -> list[str]:
     errors.extend(_key_errors(manifest, str(path)))
     if error := _version_error(manifest.get("version"), str(path)):
         errors.append(error)
+
+    if "autoupdate" in manifest:
+        errors.extend(validate_autoupdate(manifest["autoupdate"], str(path)))
 
     architecture = manifest.get("architecture")
     # Scoop reads url and hash from the architecture entry first and from the

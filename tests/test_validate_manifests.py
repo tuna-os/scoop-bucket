@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.update_manifest import build_manifest, parse_checksums
 from scripts.validate_manifests import main, validate_manifest
 
 
@@ -366,6 +367,97 @@ class ManifestValidationTests(unittest.TestCase):
             with self.subTest(test_case=test_case), tempfile.TemporaryDirectory() as directory:
                 errors = validate_manifest(self.write_manifest(Path(directory), manifest))
                 self.assertGreater(len(errors), 0, f"Expected errors for {test_case}")
+
+
+class AutoupdateValidationTests(unittest.TestCase):
+    def errors(self, autoupdate) -> list[str]:
+        manifest = VALID | {"autoupdate": autoupdate}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tool.json"
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            return validate_manifest(path)
+
+    def test_accepts_placeholders_without_a_hash(self):
+        for autoupdate in (
+            {"url": "https://example.com/$version/tool.zip"},
+            {"url": ["https://example.com/$version/a.zip", "https://example.com/b.zip"]},
+            {"architecture": {"64bit": {"url": "https://example.com/$version/x.zip"}}},
+            {"architecture": {"arm64": {"url": ["https://example.com/$version/x.zip"]}}},
+            {"hash": {"url": "$baseurl/checksums.txt"}},
+            {"hash": {"url": "https://example.com/$version/checksums.txt"}},
+            {"hash": "literal"},
+            {"hash": ["literal", {"url": "$baseurl/sums"}]},
+            {"architecture": {"64bit": {"url": "https://example.com/x.zip",
+                                        "hash": {"url": "$baseurl/sums"}}}},
+        ):
+            with self.subTest(autoupdate=autoupdate):
+                self.assertEqual(self.errors(autoupdate), [])
+
+    def test_rejects_http_empty_and_malformed_urls(self):
+        for autoupdate in (
+            {"url": "http://e.com/$version"},
+            {"url": ""},
+            {"url": []},
+            {"url": ["https://e.com/ok", "http://e.com/bad"]},
+            {"url": 7},
+            {"url": "https://e.com/a b"},
+            {"url": "$version/tool.zip"},
+            {"url": "$baseurl/tool.zip"},
+            {"architecture": {"64bit": {"url": "http://e.com/$version"}}},
+            {"architecture": {"64bit": {"url": ""}}},
+            {"architecture": {"64bit": {"url": ["http://e.com/$version"]}}},
+            {"architecture": {"64bit": {"url": None}}},
+            {"architecture": {"64bit": {"url": "https://e.com/x", "hash": {"url": "http://e.com/sums"}}}},
+            {"hash": {"url": "http://e.com/$version/sums"}},
+            {"hash": {"url": ""}},
+            {"hash": {"url": 5}},
+        ):
+            with self.subTest(autoupdate=autoupdate):
+                errors = self.errors(autoupdate)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("autoupdate", errors[0])
+
+    def test_rejects_wrong_typed_autoupdate(self):
+        for autoupdate in ([], ["https://e.com/x"], "https://e.com/x", 3, None):
+            with self.subTest(autoupdate=autoupdate):
+                errors = self.errors(autoupdate)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("autoupdate must be an object", errors[0])
+
+    def test_rejects_wrong_typed_nested_blocks(self):
+        for autoupdate in (
+            {"architecture": []},
+            {"architecture": {}},
+            {"architecture": {"64bit": "https://e.com/x"}},
+            {"hash": 5},
+            {"architecture": {"64bit": {"url": "https://e.com/x", "hash": 5}}},
+        ):
+            with self.subTest(autoupdate=autoupdate):
+                errors = self.errors(autoupdate)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("autoupdate", errors[0])
+
+    def test_generated_manifest_validates_and_http_autoupdate_does_not(self):
+        release = {
+            "tag_name": "v1.2.3",
+            "assets": [
+                {"name": name, "browser_download_url": f"https://example.com/{name}"}
+                for name in ("bluefin-cli_1.2.3_windows_amd64.zip", "bluefin-cli_1.2.3_windows_arm64.zip")
+            ],
+        }
+        checksums = parse_checksums(
+            f"{'a' * 64}  bluefin-cli_1.2.3_windows_amd64.zip\n"
+            f"{'b' * 64}  bluefin-cli_1.2.3_windows_arm64.zip\n"
+        )
+        manifest = build_manifest(release, checksums)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bluefin-cli.json"
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            self.assertEqual(validate_manifest(path), [])
+            url = manifest["autoupdate"]["architecture"]["64bit"]["url"]
+            manifest["autoupdate"]["architecture"]["64bit"]["url"] = url.replace("https:", "http:")
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            self.assertEqual(len(validate_manifest(path)), 1)
 
 
 if __name__ == "__main__":
