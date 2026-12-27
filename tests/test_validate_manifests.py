@@ -134,6 +134,35 @@ class ManifestValidationTests(unittest.TestCase):
                     errors = validate_manifest(self.write_manifest(Path(directory), manifest))
                     self.assertTrue(any("valid https URL" in error for error in errors), errors)
 
+    def test_rejects_bad_port_control_characters_and_backslash(self):
+        # Scoop cannot download these, or (backslash) reads another host than
+        # urlsplit does.
+        for url in ("https://example.com:abc/a", "https://example.com:99999/a",
+                    "https://exa\x00mple.com/a", "https://\x7f/a",
+                    "https://example.com\\@evil.com/a"):
+            single = {"url": url, "hash": SHA256_A}
+            listed = {"url": [url], "hash": [SHA256_A]}
+            for manifest in (
+                VALID | single,
+                VALID | listed,
+                {k: v for k, v in VALID.items() if k not in ("url", "hash")}
+                | {"architecture": {"64bit": single}},
+            ):
+                with self.subTest(url=url, manifest=manifest), tempfile.TemporaryDirectory() as directory:
+                    errors = validate_manifest(self.write_manifest(Path(directory), manifest))
+                    self.assertTrue(any("valid https URL" in error for error in errors), errors)
+
+    def test_accepts_explicit_port(self):
+        url = "https://example.com:8443/a.zip"
+        for manifest in (
+            VALID | {"url": url},
+            VALID | {"url": [url], "hash": [SHA256_A]},
+            {k: v for k, v in VALID.items() if k not in ("url", "hash")}
+            | {"architecture": {"64bit": {"url": url, "hash": SHA256_A}}},
+        ):
+            with self.subTest(manifest=manifest), tempfile.TemporaryDirectory() as directory:
+                self.assertEqual(validate_manifest(self.write_manifest(Path(directory), manifest)), [])
+
     def test_reports_more_hashes_than_urls(self):
         manifest = VALID | {"url": ["https://example.com/a.zip"], "hash": [SHA256_A, SHA256_B]}
         with tempfile.TemporaryDirectory() as directory:
