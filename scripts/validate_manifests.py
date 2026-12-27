@@ -53,11 +53,15 @@ def _is_valid_url(url: object) -> bool:
     if not isinstance(url, str) or not url.startswith("https://"):
         return False
     # Checked on the raw string: urlsplit silently drops tabs and newlines.
-    if any(character.isspace() for character in url):
+    # Only printable ASCII is accepted, and no backslash: Scoop (.NET Uri)
+    # reads "\\" as a path separator, so it can pick another host than urlsplit.
+    if any(not 0x21 <= ord(character) < 0x7F or character == "\\" for character in url):
         return False
     try:
-        return bool(urlsplit(url).hostname)
-    except ValueError:  # malformed IPv6 host, such as "https://["
+        parts = urlsplit(url)
+        parts.port  # raises ValueError for a non-numeric or out-of-range port
+        return bool(parts.hostname)
+    except ValueError:  # malformed IPv6 host or bad port
         return False
 
 
