@@ -497,6 +497,24 @@ class AutoupdateValidationTests(unittest.TestCase):
                 self.assertIn("key", errors[0])
                 self.assertIn("lower-case", errors[0])
 
+    def test_reports_an_upper_case_key_under_autoupdate_once(self):
+        for autoupdate in (
+            {"URL": "http://e.com/x"},
+            {"Url": "https://e.com/x"},
+            {"Architecture": {"64bit": {"url": "https://e.com/x"}}},
+            {"Hash": "literal"},
+            {"url": "https://e.com/x", "Extract_dir": "x"},
+        ):
+            with self.subTest(autoupdate=autoupdate):
+                errors = self.errors(autoupdate)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("lower-case", errors[0])
+
+    def test_reports_an_upper_case_key_in_an_architecture_entry_once(self):
+        errors = self.errors({"architecture": {"64bit": {"URL": "http://e.com/x"}}})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("key 'URL' must be lower-case ASCII", errors[0])
+
     def test_rejects_unsupported_architecture_names(self):
         for name in ("x64", "64BIT", "Arm64", "amd64", ""):
             with self.subTest(name=name):

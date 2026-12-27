@@ -188,7 +188,8 @@ def _autoupdate_hash_errors(digest: object, location: str) -> list[str]:
 def _autoupdate_download_errors(download: object, location: str) -> list[str]:
     if not isinstance(download, dict):
         return [f"{location}: must be an object"]
-    errors = _key_errors(download, location)
+    # Key case is checked by the caller, which owns the object's keys.
+    errors: list[str] = []
     if "url" in download:
         errors.extend(_autoupdate_urls(download["url"], f"{location}.url"))
     if "hash" in download:
@@ -220,9 +221,10 @@ def validate_autoupdate(autoupdate: object, location: str) -> list[str]:
             for name, download in architecture.items():
                 if name not in SUPPORTED_ARCHITECTURES:
                     errors.append(_unsupported_architecture(f"{location}.architecture.{name}"))
-                errors.extend(
-                    _autoupdate_download_errors(download, f"{location}.architecture.{name}")
-                )
+                entry = f"{location}.architecture.{name}"
+                if isinstance(download, dict):
+                    errors.extend(_key_errors(download, entry))
+                errors.extend(_autoupdate_download_errors(download, entry))
     return errors
 
 
