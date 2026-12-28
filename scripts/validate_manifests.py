@@ -284,6 +284,30 @@ def _install_field_error(field: str, value: object) -> str | None:
     return "installer must be a non-empty object"
 
 
+def _is_blank(value: object) -> bool:
+    return not isinstance(value, str) or not value.strip()
+
+
+def _license_errors(license_value: object, location: str) -> list[str]:
+    # Scoop accepts a license as an identifier string, or as an object with an
+    # identifier and an optional URL for licenses that have no SPDX identifier.
+    if license_value is None or (isinstance(license_value, str) and _is_blank(license_value)):
+        return [f"{location}: missing non-empty license"]
+    if isinstance(license_value, str):
+        return []
+    if not isinstance(license_value, dict):
+        kind = type(license_value).__name__
+        return [
+            f"{location}: license must be a string or an object with an identifier, not {kind}"
+        ]
+    errors = _key_errors(license_value, f"{location} license")
+    if _is_blank(license_value.get("identifier")):
+        errors.append(f"{location}: license.identifier must be a non-blank string")
+    if "url" in license_value and not _is_valid_url(license_value["url"]):
+        errors.append(f"{location}: license.url must be a valid https URL")
+    return errors
+
+
 def validate_manifest(path: Path) -> list[str]:
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -296,8 +320,15 @@ def validate_manifest(path: Path) -> list[str]:
     errors = [
         f"{path}: missing non-empty {field}"
         for field in REQUIRED_FIELDS
-        if not isinstance(manifest.get(field), str) or not manifest[field]
+        if field != "license"
+        and (
+            not isinstance(manifest.get(field), str)
+            or not manifest[field]
+            # A blank version is reported by _version_error below.
+            or (field != "version" and _is_blank(manifest[field]))
+        )
     ]
+    errors.extend(_license_errors(manifest.get("license"), str(path)))
     install_errors = {
         field: error
         for field in INSTALL_FIELDS
