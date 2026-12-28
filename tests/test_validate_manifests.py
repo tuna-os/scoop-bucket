@@ -666,5 +666,104 @@ class CheckverValidationTests(unittest.TestCase):
         self.assertEqual(self.errors({"github": HOMEPAGE}), [])
 
 
+class LicenseAndBlankFieldTests(unittest.TestCase):
+    def errors(self, **overrides):
+        manifest = VALID | overrides
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tool.json"
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            return validate_manifest(path)
+
+    def test_accepts_a_string_license(self):
+        self.assertEqual(self.errors(license="MIT"), [])
+
+    def test_accepts_the_object_form_of_license(self):
+        for license_value in (
+            {"identifier": "MIT"},
+            {"identifier": "MIT", "url": "https://example.com/l"},
+            {"identifier": "Proprietary", "url": "https://example.com:8443/EULA"},
+        ):
+            with self.subTest(license=license_value):
+                self.assertEqual(self.errors(license=license_value), [])
+
+    def test_rejects_unusable_license_objects(self):
+        for license_value in (
+            {},
+            {"identifier": ""},
+            {"identifier": " "},
+            {"identifier": None},
+            {"identifier": 7},
+            {"url": "https://example.com/l"},
+            {"identifier": "MIT", "url": "http://x"},
+            {"identifier": "MIT", "url": ""},
+            {"identifier": "MIT", "url": None},
+            {"identifier": "MIT", "url": ["https://example.com/l"]},
+            {"Identifier": "MIT"},
+            {"identifier": "MIT", "URL": "https://example.com/l"},
+        ):
+            with self.subTest(license=license_value):
+                errors = self.errors(license=license_value)
+                self.assertTrue(errors)
+                self.assertTrue(all("license" in error for error in errors), errors)
+
+    def test_license_object_errors_name_the_bad_part(self):
+        errors = self.errors(license={"identifier": ""})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("license.identifier must be a non-blank string", errors[0])
+        errors = self.errors(license={"identifier": "MIT", "url": "http://x"})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("license.url must be a valid https URL", errors[0])
+
+    def test_wrong_typed_license_names_the_type_problem(self):
+        for license_value, type_name in (
+            (["MIT"], "list"),
+            (7, "int"),
+            (True, "bool"),
+        ):
+            with self.subTest(license=license_value):
+                errors = self.errors(license=license_value)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("license must be a string or an object", errors[0])
+                self.assertIn(type_name, errors[0])
+                self.assertNotIn("missing", errors[0])
+
+    def test_missing_or_null_license_is_reported_as_missing(self):
+        manifest = {key: value for key, value in VALID.items() if key != "license"}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tool.json"
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            errors = validate_manifest(path)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("missing non-empty license", errors[0])
+        self.assertIn("missing non-empty license", self.errors(license=None)[0])
+
+    def test_rejects_blank_description_homepage_and_license(self):
+        for field in ("description", "homepage", "license"):
+            for value in ("", " ", "\t\n"):
+                with self.subTest(field=field, value=value):
+                    errors = self.errors(**{field: value})
+                    self.assertEqual(len(errors), 1, errors)
+                    self.assertIn(f"missing non-empty {field}", errors[0])
+
+    def test_generated_manifest_string_license_validates(self):
+        release = {
+            "tag_name": "v1.2.3",
+            "assets": [
+                {"name": name, "browser_download_url": f"https://example.com/{name}"}
+                for name in ("bluefin-cli_1.2.3_windows_amd64.zip", "bluefin-cli_1.2.3_windows_arm64.zip")
+            ],
+        }
+        checksums = parse_checksums(
+            f"{'a' * 64}  bluefin-cli_1.2.3_windows_amd64.zip\n"
+            f"{'b' * 64}  bluefin-cli_1.2.3_windows_arm64.zip\n"
+        )
+        manifest = build_manifest(release, checksums)
+        self.assertIsInstance(manifest["license"], str)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bluefin-cli.json"
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            self.assertEqual(validate_manifest(path), [])
+
+
 if __name__ == "__main__":
     unittest.main()

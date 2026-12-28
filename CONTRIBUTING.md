@@ -30,9 +30,12 @@ because the next run of the script replaces your changes.
 
 ## Manifest expectations
 
-Each manifest must include non-empty `version`, `description`, `homepage`, and
-`license` fields, plus at least one installation entry (`bin`, `shortcuts`, or
-`installer`). Downloads must use HTTPS URLs and include hashes. When a
+Each manifest must include non-blank `version`, `description`, `homepage`, and
+`license` fields. `license` is either a string (`"Apache-2.0"`) or an object
+for licenses with no SPDX identifier, `{"identifier": "...", "url": "https://..."}`:
+`identifier` must be a non-blank string, and `url` is optional but must be a
+valid HTTPS URL when present. Each manifest also needs at least one
+installation entry (`bin`, `shortcuts`, or `installer`). Downloads must use HTTPS URLs and include hashes. When a
 manifest uses architecture-specific downloads, every architecture entry must
 provide its own URL and hash.
 
