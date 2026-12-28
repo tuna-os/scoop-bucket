@@ -246,6 +246,44 @@ def validate_checkver(checkver: object, location: str) -> list[str]:
     return errors
 
 
+def _is_string_list(value: object) -> bool:
+    return (
+        isinstance(value, list)
+        and bool(value)
+        and all(isinstance(item, str) and item for item in value)
+    )
+
+
+def _install_field_error(field: str, value: object) -> str | None:
+    """Return why an install field cannot install anything, or None if it can."""
+    if field == "bin":
+        # Scoop accepts a file name, or a list of file names and
+        # [file, alias, arguments...] lists.
+        if isinstance(value, str) and value:
+            return None
+        if (
+            isinstance(value, list)
+            and value
+            and all(
+                (isinstance(item, str) and item) or _is_string_list(item)
+                for item in value
+            )
+        ):
+            return None
+        return "bin must be a non-empty string or a non-empty list of strings or string lists"
+    if field == "shortcuts":
+        if (
+            isinstance(value, list)
+            and value
+            and all(_is_string_list(item) for item in value)
+        ):
+            return None
+        return "shortcuts must be a non-empty list of non-empty string lists"
+    if isinstance(value, dict) and value:
+        return None
+    return "installer must be a non-empty object"
+
+
 def validate_manifest(path: Path) -> list[str]:
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -260,7 +298,14 @@ def validate_manifest(path: Path) -> list[str]:
         for field in REQUIRED_FIELDS
         if not isinstance(manifest.get(field), str) or not manifest[field]
     ]
-    if not any(field in manifest for field in INSTALL_FIELDS):
+    install_errors = {
+        field: error
+        for field in INSTALL_FIELDS
+        if field in manifest
+        if (error := _install_field_error(field, manifest[field]))
+    }
+    errors.extend(f"{path}: {error}" for error in install_errors.values())
+    if len(install_errors) == sum(field in manifest for field in INSTALL_FIELDS):
         errors.append(f"{path}: expected one of {', '.join(INSTALL_FIELDS)}")
 
     errors.extend(_key_errors(manifest, str(path)))

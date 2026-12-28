@@ -88,6 +88,52 @@ class ManifestValidationTests(unittest.TestCase):
             self.assertTrue(any("expected one of" in error for error in errors))
             self.assertTrue(any("missing url" in error for error in errors))
 
+    def errors_for(self, **overrides):
+        manifest = {key: value for key, value in VALID.items() if key != "bin"}
+        manifest.update(overrides)
+        with tempfile.TemporaryDirectory() as directory:
+            return validate_manifest(self.write_manifest(Path(directory), manifest))
+
+    def test_rejects_unusable_bin_values(self):
+        for value in (None, "", [], {}, 0, False, [""], [[]], [[""]], [1], ["a.exe", None], {"a": "b"}):
+            with self.subTest(bin=value):
+                errors = self.errors_for(bin=value)
+                self.assertTrue(any("expected one of bin, shortcuts, installer" in e for e in errors))
+                self.assertTrue(any("bin must be" in e for e in errors))
+
+    def test_rejects_null_bin_with_empty_shortcuts(self):
+        errors = self.errors_for(bin=None, shortcuts=[])
+        self.assertTrue(any("expected one of bin, shortcuts, installer" in e for e in errors))
+
+    def test_rejects_unusable_shortcuts_values(self):
+        for value in (None, "", [], {}, 0, False, [[]], [""], [["tool.exe", ""]], [["tool.exe", 1]]):
+            with self.subTest(shortcuts=value):
+                errors = self.errors_for(shortcuts=value)
+                self.assertTrue(any("expected one of bin, shortcuts, installer" in e for e in errors))
+                self.assertTrue(any("shortcuts must be" in e for e in errors))
+
+    def test_rejects_unusable_installer_values(self):
+        for value in (None, "", [], {}, 0, False, "setup.exe"):
+            with self.subTest(installer=value):
+                errors = self.errors_for(installer=value)
+                self.assertTrue(any("expected one of bin, shortcuts, installer" in e for e in errors))
+                self.assertTrue(any("installer must be" in e for e in errors))
+
+    def test_rejects_malformed_install_field_next_to_a_usable_one(self):
+        errors = self.errors_for(bin="tool.exe", shortcuts=[])
+        self.assertTrue(any("shortcuts must be" in e for e in errors))
+        self.assertFalse(any("expected one of" in e for e in errors))
+
+    def test_accepts_usable_install_entries(self):
+        for field, value in (
+            ("bin", "tool.exe"),
+            ("bin", ["tool.exe", ["other.exe", "alias", "--flag"]]),
+            ("shortcuts", [["tool.exe", "Tool"]]),
+            ("installer", {"file": "setup.exe", "args": ["/S"]}),
+        ):
+            with self.subTest(field=field, value=value):
+                self.assertEqual(self.errors_for(**{field: value}), [])
+
     def test_reports_mismatched_download_lists(self):
         manifest = VALID | {"url": ["https://example.com/a.zip", "https://example.com/b.zip"], "hash": [SHA256_A]}
         with tempfile.TemporaryDirectory() as directory:
