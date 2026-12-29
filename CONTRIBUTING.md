@@ -35,7 +35,9 @@ Each manifest must include non-blank `version`, `description`, `homepage`, and
 for licenses with no SPDX identifier, `{"identifier": "...", "url": "https://..."}`:
 `identifier` must be a non-blank string, and `url` is optional but must be a
 valid HTTPS URL when present. Each manifest also needs at least one
-installation entry (`bin`, `shortcuts`, or `installer`). Downloads must use HTTPS URLs and include hashes. When a
+installation entry (`bin`, `shortcuts`, or `installer`), either at the top level
+or in every `architecture` entry. The validator applies the same rules to these
+fields in both places. Downloads must use HTTPS URLs and include hashes. When a
 manifest uses architecture-specific downloads, every architecture entry must
 provide its own URL and hash.
 

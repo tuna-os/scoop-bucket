@@ -284,6 +284,22 @@ def _install_field_error(field: str, value: object) -> str | None:
     return "installer must be a non-empty object"
 
 
+def _install_errors(fields: dict, location: str) -> list[str]:
+    return [
+        f"{location}: {error}"
+        for field in INSTALL_FIELDS
+        if field in fields
+        if (error := _install_field_error(field, fields[field]))
+    ]
+
+
+def _has_install_entry(fields: dict) -> bool:
+    return any(
+        field in fields and _install_field_error(field, fields[field]) is None
+        for field in INSTALL_FIELDS
+    )
+
+
 def _is_blank(value: object) -> bool:
     return not isinstance(value, str) or not value.strip()
 
@@ -329,14 +345,18 @@ def validate_manifest(path: Path) -> list[str]:
         )
     ]
     errors.extend(_license_errors(manifest.get("license"), str(path)))
-    install_errors = {
-        field: error
-        for field in INSTALL_FIELDS
-        if field in manifest
-        if (error := _install_field_error(field, manifest[field]))
-    }
-    errors.extend(f"{path}: {error}" for error in install_errors.values())
-    if len(install_errors) == sum(field in manifest for field in INSTALL_FIELDS):
+    errors.extend(_install_errors(manifest, str(path)))
+    # Scoop reads an install field from the architecture entry first and from
+    # the top level second, so a usable one in every entry is enough.
+    architecture = manifest.get("architecture")
+    if not _has_install_entry(manifest) and not (
+        isinstance(architecture, dict)
+        and architecture
+        and all(
+            isinstance(entry, dict) and _has_install_entry(entry)
+            for entry in architecture.values()
+        )
+    ):
         errors.append(f"{path}: expected one of {', '.join(INSTALL_FIELDS)}")
 
     errors.extend(_key_errors(manifest, str(path)))
@@ -348,7 +368,6 @@ def validate_manifest(path: Path) -> list[str]:
     if "checkver" in manifest:
         errors.extend(validate_checkver(manifest["checkver"], str(path)))
 
-    architecture = manifest.get("architecture")
     # Scoop reads url and hash from the architecture entry first and from the
     # top level second. A top-level download next to `architecture` is the one
     # an unlisted architecture installs, so it is checked whenever it is there.
@@ -369,6 +388,7 @@ def validate_manifest(path: Path) -> list[str]:
                 errors.extend(
                     validate_download(download, f"{path} architecture.{name}")
                 )
+                errors.extend(_install_errors(download, f"{path} architecture.{name}"))
     return errors
 
 

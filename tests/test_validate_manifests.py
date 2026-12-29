@@ -119,6 +119,43 @@ class ManifestValidationTests(unittest.TestCase):
                 self.assertTrue(any("expected one of bin, shortcuts, installer" in e for e in errors))
                 self.assertTrue(any("installer must be" in e for e in errors))
 
+    def arch_errors(self, *entries, **top_level):
+        download = {"url": "https://example.com/tool.zip", "hash": SHA256_A}
+        architecture = {
+            name: download | entry for name, entry in zip(("64bit", "arm64"), entries)
+        }
+        return self.errors_for(architecture=architecture, **top_level)
+
+    def test_accepts_install_entries_set_in_every_architecture(self):
+        for entry in (
+            {"bin": "a.exe"},
+            {"shortcuts": [["a.exe", "A"]]},
+            {"installer": {"file": "setup.exe"}},
+        ):
+            with self.subTest(entry=entry):
+                self.assertEqual(self.arch_errors(entry), [])
+                self.assertEqual(self.arch_errors(entry, {"bin": "b.exe"}), [])
+
+    def test_rejects_architecture_without_install_entry(self):
+        errors = self.arch_errors({"bin": "a.exe"}, {})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("expected one of bin, shortcuts, installer", errors[0])
+
+    def test_rejects_unusable_per_architecture_install_values(self):
+        for field, value in (
+            ("bin", []),
+            ("bin", ""),
+            ("shortcuts", []),
+            ("installer", ""),
+        ):
+            with self.subTest(field=field, value=value):
+                errors = self.arch_errors({field: value})
+                self.assertTrue(any(f"architecture.64bit: {field} must be" in e for e in errors))
+                self.assertTrue(any("expected one of" in e for e in errors))
+                errors = self.arch_errors({field: value}, bin="tool.exe")
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(f"architecture.64bit: {field} must be", errors[0])
+
     def test_rejects_malformed_install_field_next_to_a_usable_one(self):
         errors = self.errors_for(bin="tool.exe", shortcuts=[])
         self.assertTrue(any("shortcuts must be" in e for e in errors))
