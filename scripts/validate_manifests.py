@@ -344,6 +344,10 @@ def validate_manifest(path: Path) -> list[str]:
             or (field != "version" and _is_blank(manifest[field]))
         )
     ]
+    # Scoop's checkver fetches the homepage when checkver names no other source.
+    homepage = manifest.get("homepage")
+    if not _is_blank(homepage) and not _is_valid_url(homepage):
+        errors.append(f"{path}: homepage must be a valid https URL")
     errors.extend(_license_errors(manifest.get("license"), str(path)))
     errors.extend(_install_errors(manifest, str(path)))
     # Scoop reads an install field from the architecture entry first and from

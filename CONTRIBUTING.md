@@ -31,8 +31,10 @@ because the next run of the script replaces your changes.
 ## Manifest expectations
 
 Each manifest must include non-blank `version`, `description`, `homepage`, and
-`license` fields. `license` is either a string (`"Apache-2.0"`) or an object
-for licenses with no SPDX identifier, `{"identifier": "...", "url": "https://..."}`:
+`license` fields. `homepage` must be a valid HTTPS URL, because Scoop's
+`checkver` fetches it when `checkver` names no other source. `license` is either
+a string (`"Apache-2.0"`) or an object for licenses with no SPDX identifier,
+`{"identifier": "...", "url": "https://..."}`:
 `identifier` must be a non-blank string, and `url` is optional but must be a
 valid HTTPS URL when present. Each manifest also needs at least one
 installation entry (`bin`, `shortcuts`, or `installer`), either at the top level
