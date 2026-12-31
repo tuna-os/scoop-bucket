@@ -14,6 +14,7 @@ Standard library only, like the validator.
 """
 
 import argparse
+import http.client
 import json
 import os
 import sys
@@ -327,7 +328,7 @@ def main(argv: list[str] | None = None) -> int:
     except PublicationError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, http.client.HTTPException) as error:
         print(f"Error: could not fetch or parse the release data: {error!r}", file=sys.stderr)
         return 1
 
