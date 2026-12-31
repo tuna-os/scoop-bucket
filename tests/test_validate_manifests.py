@@ -737,6 +737,32 @@ class CheckverValidationTests(unittest.TestCase):
         self.assertEqual(self.errors({"github": HOMEPAGE}), [])
 
 
+class HomepageValidationTests(unittest.TestCase):
+    def errors(self, **fields) -> list[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tool.json"
+            path.write_text(json.dumps(VALID | fields), encoding="utf-8")
+            return [error.removeprefix(f"{path}: ") for error in validate_manifest(path)]
+
+    def test_rejects_homepage_that_is_not_an_https_url(self):
+        # Scoop's checkver fetches the homepage when checkver names no other source.
+        for homepage in ("http://example.com", "not a url"):
+            for fields in ({"checkver": "v([0-9.]+)"}, {"checkver": {"regex": "x"}}, {}):
+                with self.subTest(homepage=homepage, **fields):
+                    self.assertEqual(
+                        self.errors(homepage=homepage, **fields),
+                        ["homepage must be a valid https URL"],
+                    )
+
+    def test_accepts_an_https_homepage(self):
+        self.assertEqual(self.errors(homepage="https://example.com", checkver="v([0-9.]+)"), [])
+
+    def test_reports_a_missing_or_blank_homepage_once(self):
+        for homepage in (None, "", " ", 5):
+            with self.subTest(homepage=homepage):
+                self.assertEqual(self.errors(homepage=homepage), ["missing non-empty homepage"])
+
+
 class LicenseAndBlankFieldTests(unittest.TestCase):
     def errors(self, **overrides):
         manifest = VALID | overrides
