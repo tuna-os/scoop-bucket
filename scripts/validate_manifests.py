@@ -272,16 +272,27 @@ def _install_field_error(field: str, value: object) -> str | None:
             return None
         return "bin must be a non-empty string or a non-empty list of strings or string lists"
     if field == "shortcuts":
+        # Scoop reads each shortcut as [target, name, arguments, icon], and
+        # needs at least the target and the name.
         if (
             isinstance(value, list)
             and value
-            and all(_is_string_list(item) for item in value)
+            and all(_is_string_list(item) and 2 <= len(item) <= 4 for item in value)
         ):
             return None
-        return "shortcuts must be a non-empty list of non-empty string lists"
-    if isinstance(value, dict) and value:
-        return None
-    return "installer must be a non-empty object"
+        return "shortcuts must be a non-empty list of lists of 2 to 4 non-empty strings"
+    # Without a file, args or script, Scoop has nothing to run.
+    if isinstance(value, dict):
+        file = value.get("file")
+        if (isinstance(file, str) and file) or any(
+            (isinstance(item, str) and item) or _is_string_list(item)
+            for item in (value.get("args"), value.get("script"))
+        ):
+            return None
+    return (
+        "installer must be an object with a non-empty string file, "
+        "or args or script as a non-empty string or list of non-empty strings"
+    )
 
 
 def _install_errors(fields: dict, location: str) -> list[str]:

@@ -171,6 +171,40 @@ class ManifestValidationTests(unittest.TestCase):
             with self.subTest(field=field, value=value):
                 self.assertEqual(self.errors_for(**{field: value}), [])
 
+    def test_rejects_short_and_long_shortcuts_and_empty_installers(self):
+        for field, value in (
+            ("shortcuts", [["a.exe"]]),
+            ("shortcuts", [["a.exe", "A", "-x", "a.ico", "extra"]]),
+            ("shortcuts", [["a.exe", "A"], ["b.exe"]]),
+            ("installer", {"foo": 1}),
+            ("installer", {"keep": True}),
+            ("installer", {"file": ""}),
+            ("installer", {"args": []}),
+            ("installer", {"script": [""]}),
+            ("installer", {"script": 1}),
+        ):
+            for errors, location in (
+                (self.errors_for(**{field: value}), f": {field} must be"),
+                (self.arch_errors({field: value}), f"architecture.64bit: {field} must be"),
+            ):
+                with self.subTest(field=field, value=value, location=location):
+                    self.assertTrue(any(location in e for e in errors), errors)
+                    self.assertTrue(any("expected one of" in e for e in errors), errors)
+
+    def test_accepts_minimal_shortcuts_and_installers(self):
+        for field, value in (
+            ("shortcuts", [["a.exe", "A"]]),
+            ("shortcuts", [["a.exe", "A", "-x", "a.ico"]]),
+            ("installer", {"file": "setup.exe"}),
+            ("installer", {"args": "/S"}),
+            ("installer", {"args": ["/S"]}),
+            ("installer", {"script": "echo hi"}),
+            ("installer", {"script": ["echo hi"], "keep": True}),
+        ):
+            with self.subTest(field=field, value=value):
+                self.assertEqual(self.errors_for(**{field: value}), [])
+                self.assertEqual(self.arch_errors({field: value}), [])
+
     def test_reports_mismatched_download_lists(self):
         manifest = VALID | {"url": ["https://example.com/a.zip", "https://example.com/b.zip"], "hash": [SHA256_A]}
         with tempfile.TemporaryDirectory() as directory:
