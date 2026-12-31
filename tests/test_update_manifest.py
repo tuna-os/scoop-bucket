@@ -1,4 +1,5 @@
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -409,6 +410,15 @@ class MainFetchErrorTests(unittest.TestCase):
 
         def fetch(url, accept):
             raise urllib.error.HTTPError(url, 403, "rate limited", {}, None)
+
+        for extra in ((), ("--check-freshness",)):
+            code, err = self.run_main(fetch, extra)
+            self.assertEqual(code, 1)
+            self.assertIn("Error:", err)
+
+    def test_incomplete_read(self):
+        def fetch(url, accept):
+            raise http.client.IncompleteRead(b"x", 10)
 
         for extra in ((), ("--check-freshness",)):
             code, err = self.run_main(fetch, extra)
