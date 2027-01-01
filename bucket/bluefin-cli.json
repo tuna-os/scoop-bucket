@@ -1,16 +1,16 @@
 {
-    "version": "0.16.11",
+    "version": "0.16.13",
     "description": "Make your terminal experience awesome — shell config, tool bundles, and theming for any OS",
     "homepage": "https://github.com/tuna-os/bluefin-cli",
     "license": "Apache-2.0",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/tuna-os/bluefin-cli/releases/download/v0.16.11/bluefin-cli_0.16.11_windows_amd64.zip",
-            "hash": "26214b6e9e3e3189840cff6e121b2dd6cf9421893438e0d32cc752b5b53b664f"
+            "url": "https://github.com/tuna-os/bluefin-cli/releases/download/v0.16.13/bluefin-cli_0.16.13_windows_amd64.zip",
+            "hash": "6123d6c9c4b2b708a2eaff5ff2aa61a58a90c8643479803e9cc04246bfcf1b27"
         },
         "arm64": {
-            "url": "https://github.com/tuna-os/bluefin-cli/releases/download/v0.16.11/bluefin-cli_0.16.11_windows_arm64.zip",
-            "hash": "4b07d090a6f69e3a9b8a7b2db34b08ccc24caaa3a80745c2c2b30deb72384504"
+            "url": "https://github.com/tuna-os/bluefin-cli/releases/download/v0.16.13/bluefin-cli_0.16.13_windows_arm64.zip",
+            "hash": "4e14a8910afcca95f906bd4ea7fb07f2f9a21e66ee9baae975b82e907f28171f"
         }
     },
     "bin": "bluefin-cli.exe",
