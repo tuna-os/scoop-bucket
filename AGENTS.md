@@ -6,28 +6,14 @@ user adds with `scoop bucket add tuna-os https://github.com/tuna-os/scoop-bucket
 Human docs: [`README.md`](README.md), [`CONTRIBUTING.md`](CONTRIBUTING.md)
 (manifest requirements), [`ROADMAP.md`](ROADMAP.md) (what "healthy" means here).
 
-## The bucket is empty, and that makes CI vacuous
+## The bucket must not be empty
 
-`bucket/` holds only `.gitkeep`. Not one manifest has been published yet.
-`main()` in `scripts/validate_manifests.py` resolves `bucket/` against the
-repository root, not the current directory, and handles the two cases
-differently:
-
-- **Missing `bucket/` directory: failure** (exit 1, "bucket directory not
-  found"). Do not delete `bucket/.gitkeep`, or the "Validate published
-  manifests" step in `ci.yml` goes red.
-- **Empty `bucket/`: success** ("No manifests published yet; nothing to
-  validate."), unless you pass `--forbid-empty`. `ci.yml` does not pass that
-  flag yet, because the bucket is still in bootstrap.
-
-So the "Validate published manifests" step **passes without validating
-anything** today. The only check with teeth is the next step, the validator's
-own unit suite. A green tick on this repo currently means "the validator's
-tests pass", not "the bucket is good". The ROADMAP health bar is exactly that
-"a failed or skipped publication cannot remain silently green". Do not treat
-CI here as evidence about published packages until `bucket/` has manifests.
-When the first manifest lands, add `--forbid-empty` to that CI step so that an
-emptied bucket fails.
+`bucket/` holds the published manifests. `main()` in
+`scripts/validate_manifests.py` resolves `bucket/` against the repository root,
+not the current directory. A missing `bucket/` directory fails (exit 1,
+"bucket directory not found"). An empty `bucket/` fails only with
+`--forbid-empty`, which the "Validate published manifests" step in `ci.yml`
+passes, so an emptied bucket turns CI red.
 
 ## This is a publish target, not a source of truth
 
@@ -91,7 +77,7 @@ dormant second writer; do not configure that token.
 ## Configured checks
 
 ```bash
-python3 scripts/validate_manifests.py   # vacuous while bucket/ is empty
+python3 scripts/validate_manifests.py --forbid-empty
 python3 -m unittest discover -s tests   # validator unit tests
 ruff check .                            # lint configured in ruff.toml
 ```

@@ -23,6 +23,13 @@ VALID = {
 }
 
 
+class PublishedBucketTests(unittest.TestCase):
+    def test_committed_bucket_publishes_bluefin_cli(self):
+        bucket = Path(__file__).resolve().parents[1] / "bucket"
+        self.assertTrue((bucket / "bluefin-cli.json").is_file())
+        self.assertEqual(main(bucket, allow_empty=False), 0)
+
+
 class ManifestValidationTests(unittest.TestCase):
     def write_manifest(self, root: Path, manifest=VALID) -> Path:
         path = root / "tool.json"

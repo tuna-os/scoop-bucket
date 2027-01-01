@@ -20,15 +20,13 @@ Never post account credentials or API keys in issues or pull requests.
 
 ## Currently available
 
-This bucket has no manifests yet. It is ready, but no tool release has
-published a manifest to it.
+- `bluefin-cli` (from [tuna-os/bluefin-cli](https://github.com/tuna-os/bluefin-cli)),
+  for Windows amd64 and arm64.
 
-## Pending
-
-- `bluefin-cli` (from [tuna-os/bluefin-cli](https://github.com/tuna-os/bluefin-cli))
-  has no manifest here yet. Its releases ship binary assets since v0.10.6.
-  The script that makes its manifest is in `scripts/`. No pull request has
-  added a manifest from that script to `bucket/` yet.
+```console
+scoop bucket add tuna-os https://github.com/tuna-os/scoop-bucket
+scoop install bluefin-cli
+```
 
 ## Contributing manifests
 
@@ -37,7 +35,7 @@ request, run the dependency-free validator and its unit tests from the
 repository root:
 
 ```console
-python3 scripts/validate_manifests.py
+python3 scripts/validate_manifests.py --forbid-empty
 python3 -m unittest discover -s tests -v
 ```
 
